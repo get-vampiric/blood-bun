@@ -1,0 +1,18 @@
+namespace bun
+
+@derive(std.Json)
+priv struct Sent { amount: i64, note: str = "", more: Vec<i64> = [] }
+
+test "a whole number that JavaScript would round is caught, and nothing else is" {
+    let exact = [9_007_199_254_740_991i64, -9_007_199_254_740_991, 0]
+    for n in exact { assert !imprecise(args().add(n).add(Sent { amount: n, more: [n, n] }).json) }
+    let rounded = [9_007_199_254_740_992i64, -9_007_199_254_740_993, 9_223_372_036_854_775_807]
+    for n in rounded {
+        assert imprecise(args().add(n).json)
+        assert imprecise(args().add(1i64).add(Sent { amount: 1, more: [1, n] }).json)
+        assert imprecise(args().add(Sent { amount: n }).json)
+    }
+    // Text and fractions hold as many digits as they like.
+    assert !imprecise(args().add("9223372036854775807").add(Sent { amount: 1, note: "a \"9223372036854775807\", b" }).json)
+    assert !imprecise(args().add(0.12345678901234567f64).add(1.0e300f64).json)
+}

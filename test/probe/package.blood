@@ -1,0 +1,9 @@
+Package {
+    name: "probe"
+    version: "0.1.0"
+    entry: "probe.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bun", caps: [.Clock, .Fs, .Net, .Process] }
+    ]
+}

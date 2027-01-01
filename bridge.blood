@@ -1,0 +1,550 @@
+/// Calls functions from npm packages. One Bun process loads the packages once and stays up.
+/// Each call borrows a loopback connection to it, the way the app borrows a database connection.
+/// A call holds its thread until the answer arrives. A server gives `Packages` a `Journal` that keeps calls
+/// off the thread that serves everyone.
+namespace bun
+
+pub struct Config {
+    /// The module whose exported functions Blood may call, relative to where the program runs.
+    pub entry: str = "npm/index.ts"
+    pub runtime: str = "bun"
+    /// Where the private folder for the worker goes.
+    pub temp: str = "/tmp"
+    pub max_calls: u64 = 64
+    pub max_reply: u64 = 16_777_216
+    pub start_timeout: std.time.Duration = std.time.Duration { ns: 10_000_000_000 }
+    /// Load the packages when the bridge opens, so a broken setup fails at once. Otherwise the first call starts Bun.
+    pub eager: bool = false
+}
+
+@derive(Show, std.Json)
+pub enum Error {
+    /// The worker is not running and could not be started. Nothing ran.
+    Unavailable { reason: str }
+    /// Every call slot is taken. Nothing ran.
+    Busy
+    /// The app did not export this name. Nothing ran.
+    Refused { reason: str }
+    /// The package threw. `code` and `status` are its own error code and HTTP status.
+    Threw { name: str, message: str, code: str, status: u64 }
+    /// No answer in time. The call may still take effect.
+    Timeout
+    /// The worker died during the call, which may have taken effect.
+    Lost
+    /// The call finished and its answer did not fit the requested type or size.
+    BadReply { reason: str }
+}
+
+/// Whether the package may have acted. Retry these only with an idempotency key.
+pub fn Error.may_have_run(e: Error) -> bool {
+    match e {
+        .Unavailable(_) | .Busy | .Refused(_) => false
+        _ => true
+    }
+}
+
+/// Positional arguments for one call, encoded as they are added.
+pub struct Args { priv json: str, priv fields: str = "" }
+
+pub fn args() -> Args { Args { json: "" } }
+
+/// Has Bun drop every result field that `fields` leaves out. Generated code fills this in.
+pub fn Args.keep(move a: Args, fields: str) -> Args { Args { json: a.json.clone(), fields: fields.clone() } }
+
+/// The request body: `[arguments]`, or `[arguments, fields]` when the result is filtered.
+priv fn Args.body(a: Args) -> str { if a.fields.is_empty() { "[[${a.json}]]" } else { "[[${a.json}],${a.fields}]" } }
+
+/// The arguments as they are sent, for a layer that compares calls.
+pub fn Args.text(a: Args) -> str { a.body() }
+
+pub fn Args.add<T: std.Json>(move a: Args, value: T) -> Args {
+    let next = std.json.encode(value)
+    if a.json.is_empty() { Args { json: move next } } else { Args { json: "${a.json},$next" } }
+}
+
+/// Adds an optional argument. JavaScript sees `.None` as `undefined`, so its default applies.
+pub fn Args.maybe<T: std.Json>(move a: Args, value: Option<T>) -> Args {
+    if value is .Some(given) { a.add(given) } else { a.add(Missing {}) }
+}
+
+@derive(Copy, std.Json)
+priv struct Missing { @std.Json(rename: "$$undefined") marker: bool = true }
+
+priv linear struct Worker {
+    child: Option<std.sys.IoChild>
+    /// Counts starts. A connection from an earlier worker is never reused.
+    generation: u64
+    /// Where the current worker listens.
+    address: Address
+    idle: Vec<Conn>
+    in_use: u64
+    /// When the worker first failed to answer, with other calls still out.
+    silent: Option<u64>
+    /// The last failed start, for everyone who was already waiting for it.
+    failed: Option<(u64, Error)>
+    /// Holds the worker script and its address. Removed when the bridge closes.
+    dir: std.test.TempDir
+}
+
+/// Any program on this computer can reach a loopback port. So the worker makes two secrets and writes them
+/// into the private folder. The app opens with `hello`, and the worker must answer with `proof`.
+@derive(std.Json)
+priv struct Address { port: u16 = 0, hello: str = "", proof: str = "" }
+
+priv linear struct Conn { fd: std.os.Fd, ready: std.sys.Poller, generation: u64 }
+
+/// Threads may share one bridge through `std.sync.Shared`.
+pub struct Bridge {
+    priv config: Config
+    priv path: str
+    priv state: std.sync.Mutex<Worker>
+}
+
+/// How long the worker may ignore everyone while calls are out.
+priv const SILENCE_NS: u64 = 5_000_000_000
+
+/// The worker's own limit, checked before anything is sent.
+priv const MAX_REQUEST: u64 = 16_777_216
+
+priv const VALUE: u8 = 0
+priv const REFUSED: u8 = 2
+priv const ITEM: u8 = 3
+/// The caller stopped a stream early. The worker never sends this.
+priv const ENDED: u8 = 255
+
+@derive(std.Json)
+priv struct Thrown { name: str = "", message: str = "", code: str = "", status: u64 = 0 }
+
+/// Gets a private folder ready, and starts Bun at once if `eager` is on.
+pub fn Bridge.open(config: Config) -> Bridge
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let dir = std.test.TempDir.new_in(config.temp, "bun") catch { e => fail Error.Unavailable("no private folder in ${config.temp}: $e") }
+    let path = dir.path().clone()
+    let written = try std.sys.Fs.write_atomic("$path/worker.mjs", WORKER)
+    if written is .Err(e) {
+        std.test.TempDir.close_quiet(move dir)
+        fail Error.Unavailable("worker file: $e")
+    }
+    let worker = Worker { child: .None, generation: 0, address: Address {}, idle: Vec.new_linear<Conn>(), in_use: 0, silent: .None, failed: .None, dir }
+    if config.eager {
+        start(config, path, mut worker) catch {
+            e => {
+                discard(move worker)
+                fail e
+            }
+        }
+    }
+    Bridge { config: config.clone(), path, state: std.sync.Mutex.new(move worker) }
+}
+
+pub fn Bridge.close(move b: Bridge) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let Bridge { state, .. } = move b
+    discard(std.sync.Mutex.into_inner(move state))
+}
+
+/// Process ID of the current worker, for monitoring.
+pub fn Bridge.pid(b: Bridge) -> u32 {
+    std.sync.Mutex.with<Worker, u32>(b.state) { mut w =>
+        if w.child is .Some(child) { child.pid() } else { 0 }
+    }
+}
+
+/// Calls `target`, such as `stripe.customers.create`, and decodes what it resolves to.
+pub fn Bridge.call<R: std.Json>(b: Bridge, target: str, args: Args, timeout: std.time.Duration) -> R
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let body = plain(b, target, args, timeout)?
+    std.json.decode<R>(body) catch { e => fail Error.BadReply("$e") }
+}
+
+/// Runs a call and returns its JSON. Layers of `bun.Packages` build on this and `items`.
+pub fn Bridge.value(b: Bridge, target: str, args: Args, timeout_ms: u64) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    plain(b, target, args, std.time.millis(timeout_ms.to_i64()))?
+}
+
+/// Runs a streaming call. `each` gets the JSON of every item and returns whether to continue.
+pub fn Bridge.items(b: Bridge, target: str, args: Args, timeout_ms: u64, each: str -> bool)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let _ = request(b, target, args, std.time.millis(timeout_ms.to_i64()), each)?
+}
+
+/// Runs a call that returns one value.
+priv fn plain(b: Bridge, target: str, args: Args, timeout: std.time.Duration) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let body = request(b, target, args, timeout, { _ => false })?
+    if body.is_empty() { fail Error.BadReply("$target returns a stream, so read it with bun.run_stream") }
+    body
+}
+
+/// Runs one call. `each` receives every item of a streamed reply and returns whether to continue.
+/// The timeout covers the wait for each frame, so a long stream stays open while it makes progress.
+priv fn request(b: Bridge, target: str, args: Args, timeout: std.time.Duration, each: str -> bool) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    if imprecise(args.json) {
+        fail Error.Refused("$target got a whole number above 9007199254740991, which JavaScript would round. Pass it as text")
+    }
+    let request = frame(target, args)
+    if request.len() > MAX_REQUEST { fail Error.Refused("the arguments for $target are larger than $MAX_REQUEST bytes") }
+    let conn = b.lease(timeout)?
+    let generation = conn.generation
+    let result = try conn.converse(request, timeout, b.config.max_reply, each)
+    let whole = if result is .Ok((_, _, done)) { done } else { false }
+    b.release(move conn, whole)
+    let (status, body, _) = match move result {
+        .Ok(reply) => reply
+        .Err(e) => {
+            if e is .Timeout || e is .Lost { b.replace_if_dead(generation) }
+            fail e
+        }
+    }
+    if status == ENDED { return "" }
+    if status == VALUE { return body }
+    let t = std.json.decode<Thrown>(body) catch { e => fail Error.BadReply("$e") }
+    if status == REFUSED { fail Error.Refused(t.message) }
+    fail Error.Threw { name: t.name, message: t.message, code: t.code, status: t.status }
+}
+
+/// Takes an idle connection, or opens one. Opening happens outside the lock, since a busy worker may take
+/// a while to answer.
+priv fn Bridge.lease(b: Bridge, timeout: std.time.Duration) -> Conn needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let deadline = std.sys.Clock.now() + timeout.ns.to_u64()
+    loop {
+        let (idle, address, generation) = b.reserve()?
+        if move idle is .Some(conn) { return move conn }
+        let opened = try connect(address, generation, deadline)
+        match move opened {
+            .Ok(conn) => return move conn
+            .Err(e) => {
+                std.sync.Mutex.with<Worker, ()>(b.state) { mut w => w.in_use -= 1 }
+                // Nothing was sent. A worker that refuses is on its way out, so wait for a new one.
+                if !(e is .Lost) || std.sys.Clock.now() >= deadline {
+                    b.replace_if_dead(generation)
+                    fail Error.Unavailable("the worker did not answer")
+                }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+        }
+    }
+}
+
+/// Takes a call slot, starting the worker if there is none.
+priv fn Bridge.reserve(b: Bridge) -> (Option<Conn>, Address, u64)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let asked = std.sys.Clock.now()
+    let (idle, address, generation) = std.sync.Mutex.with<Worker, (Option<Conn>, Address, u64)>(b.state) { mut w =>
+        if w.in_use >= b.config.max_calls { fail Error.Busy }
+        if !running(mut w) {
+            if w.failed is .Some((at, e)) { if asked <= at { fail e.clone() } }
+            stop(mut w)
+            start(b.config, b.path, mut w) catch {
+                e => {
+                    w.failed = .Some((std.sys.Clock.now(), e.clone()))
+                    fail e
+                }
+            }
+        }
+        w.in_use += 1
+        (usable(mut w.idle), w.address.clone(), w.generation)
+    }
+    (move idle, address, generation)
+}
+
+priv fn Bridge.release(b: Bridge, move conn: Conn, healthy: bool) needs { std.sys.Net, std.sys.Poll } {
+    let spent = std.sync.Mutex.with<Worker, Option<Conn>>(b.state) { mut w =>
+        w.in_use -= 1
+        if healthy && conn.generation == w.generation {
+            w.idle.push(move conn)
+            .None
+        } else {
+            .Some(move conn)
+        }
+    }
+    if move spent is .Some(old) { old.close() }
+}
+
+/// One endless loop in a package would stall every call, and a crashed worker can look alive until
+/// its process is gone. If it cannot answer a trivial request either, end it so the next call starts
+/// a fresh one. A slow network call passes this. While other calls are out it gets longer, because a
+/// package that calculates for a second must not end someone's payment.
+priv fn Bridge.replace_if_dead(b: Bridge, generation: u64) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let reply = std.bytes.Bytes.with_capacity(256)
+    let address = std.sync.Mutex.with<Worker, Address>(b.state) { mut w => w.address.clone() }
+    let opened = try connect(address, generation, std.sys.Clock.now() + 500_000_000)
+    let answered = match move opened {
+        .Err(_) => false
+        .Ok(conn) => {
+            let sent = try {
+                let deadline = std.sys.Clock.now() + 500_000_000
+                conn.send(frame("", args()), deadline)?
+                conn.receive(mut reply, deadline, 4096)?
+            }
+            conn.close()
+            sent.is_ok()
+        }
+    }
+    let now = std.sys.Clock.now()
+    std.sync.Mutex.with<Worker, ()>(b.state) { mut w =>
+        if w.generation != generation { return }
+        if answered {
+            w.silent = .None
+            return
+        }
+        let since = w.silent ?? now
+        w.silent = .Some(since)
+        if w.in_use == 0 || now - since >= SILENCE_NS { stop(mut w) }
+    }
+}
+
+priv fn connect(address: Address, generation: u64, deadline: u64) -> Conn
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    let to = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f00_0001), address.port)
+    let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { _ => fail Error.Lost }
+    let opened = try watch(fd)
+    let conn = match move opened {
+        .Ok(ready) => Conn { fd, ready, generation }
+        .Err(_) => {
+            std.sys.Net.close_quiet(move fd)
+            fail Error.Lost
+        }
+    }
+    let proved = try conn.prove(address, deadline)
+    if proved is .Err(e) {
+        conn.close()
+        fail e
+    }
+    conn
+}
+
+/// Shows the worker who is calling, and checks that it is the worker before any request goes out.
+priv fn Conn.prove(mut c: Conn, address: Address, deadline: u64) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    let hello = std.bytes.Bytes.with_capacity(64)
+    hello.push_str(address.hello)
+    c.send(hello, deadline)?
+    let reply = std.bytes.Bytes.with_capacity(64)
+    while reply.len() < address.proof.len() { c.read(mut reply, deadline)? }
+    let proof = std.text.from_utf8_slice(reply.view_of()) catch { _ => fail Error.Lost }
+    if proof != address.proof { fail Error.Lost }
+}
+
+priv fn watch(fd: std.os.Fd) -> std.sys.Poller needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, true)?
+    let ready = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut ready, fd.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch {
+        e => {
+            std.sys.Poll.close(mut ready) catch { _ => () }
+            fail e
+        }
+    }
+    ready
+}
+
+/// The latest idle connection that still works.
+priv fn usable(mut idle: Vec<Conn>) -> Option<Conn> needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let next: Option<Conn> = try idle.pop()
+        let .Some(conn) = move next else { return .None }
+        if conn.open() { return .Some(move conn) }
+        conn.close()
+    }
+}
+
+/// Whether the other end is still there. Nothing should be waiting to be read between calls.
+priv fn Conn.open(mut c: Conn) -> bool needs { std.sys.Net } {
+    let rest = std.bytes.Bytes.with_capacity(1)
+    match try std.sys.Net.recv_upto(c.fd, mut rest, 1) {
+        .Ok(_) => false
+        .Err(e) => e.kind is .WouldBlock
+    }
+}
+
+priv fn Conn.close(move c: Conn) needs { std.sys.Net, std.sys.Poll } {
+    let Conn { fd, ready, generation: _ } = move c
+    std.sys.Poll.close(mut ready) catch { _ => () }
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn start(config: Config, dir: str, mut w: Worker)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Error } {
+    w.generation += 1
+    w.silent = .None
+    let address = "$dir/${w.generation}.json"
+    let cmd = std.sys.command(config.runtime)
+    // Bun must not download a missing package by itself while the app runs.
+    cmd.args = ["--no-install", "$dir/worker.mjs", config.entry.clone(), address.clone()]
+    // The worker holds stdin open and exits when it closes, so it cannot outlive the app.
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, options) catch {
+        e => fail Error.Unavailable("${config.runtime} could not start ($e). Install Bun from https://bun.sh and check that it is on PATH")
+    }
+    let deadline = std.sys.Clock.now() + config.start_timeout.ns.to_u64()
+    loop {
+        let written: Option<str> = try std.sys.Fs.read_text(address)
+        if written is .Some(text) {
+            w.address = std.json.decode<Address>(text) catch {
+                e => {
+                    child.abort()
+                    fail Error.Unavailable("the worker's address: $e")
+                }
+            }
+            keep(mut w, move child)
+            return
+        }
+        let exited = !((try child.try_wait()) is .Ok(.None))
+        if exited || std.sys.Clock.now() > deadline {
+            child.abort()
+            fail Error.Unavailable(if exited { "the worker exited while loading ${config.entry}" } else { "the worker did not start in time" })
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+priv fn stop(mut w: Worker) needs { std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let idle = std.mem.replace(mut w.idle, Vec.new_linear<Conn>())
+    idle.drain_with { move conn => conn.close() }
+    let child = std.mem.take(mut w.child)
+    if move child is .Some(c) { c.abort() }
+}
+
+priv fn discard(move w: Worker) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let Worker { child, idle, dir, .. } = move w
+    idle.drain_with { move conn => conn.close() }
+    if move child is .Some(c) { c.abort() }
+    std.test.TempDir.close_quiet(move dir)
+}
+
+priv fn running(mut w: Worker) -> bool needs { std.sys.Process } {
+    let taken = std.mem.take(mut w.child)
+    if move taken is .Some(child) {
+        let alive = (try child.try_wait()) is .Ok(.None)
+        keep(mut w, move child)
+        return alive
+    }
+    false
+}
+
+priv fn keep(mut w: Worker, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old = std.mem.replace(mut w.child, .Some(move child))
+    if move old is .Some(c) { c.abort() }
+}
+
+/// Whether a whole number is too large for JavaScript to hold exactly.
+priv fn imprecise(json: str) -> bool {
+    let quoted = false
+    let digits: u64 = 0
+    let value: u64 = 0
+    let exact = true
+    let i: u64 = 0
+    while i < json.len() {
+        let c = json.byte(i)
+        i += 1
+        if quoted {
+            if c == '\\' { i += 1 }
+            if c == '"' { quoted = false }
+            continue
+        }
+        if c >= '0' && c <= '9' {
+            digits += 1
+            if digits <= 18 { value = value * 10 + (c - '0').to_u64() }
+            continue
+        }
+        // A number with a fraction or an exponent is a `Float`, which JavaScript holds as it is.
+        if c == '.' || c == 'e' || c == 'E' { exact = false }
+        if c == '"' { quoted = true }
+        if c == ',' || c == ']' || c == '}' || c == '"' {
+            if exact && (digits > 18 || value > 9_007_199_254_740_991) { return true }
+            digits = 0
+            value = 0
+            exact = true
+        }
+    }
+    exact && (digits > 18 || value > 9_007_199_254_740_991)
+}
+
+priv fn frame(target: str, args: Args) -> std.bytes.Bytes {
+    // A file can make these megabytes long, so they are written once, straight into the frame.
+    let (open, close) = if args.fields.is_empty() { ("[[", "]]") } else { ("[[", "],") }
+    let size = 2 + target.len() + open.len() + args.json.len() + close.len() + args.fields.len() + (if args.fields.is_empty() { 0 } else { 1 })
+    let out = std.bytes.Bytes.with_capacity(4 + size)
+    out.push_u32_le(size.to_u32())
+    out.push_u16_le(target.len().to_u16())
+    out.push_str(target)
+    out.push_str(open)
+    out.push_str(args.json)
+    out.push_str(close)
+    if !args.fields.is_empty() {
+        out.push_str(args.fields)
+        out.push_str("]")
+    }
+    out
+}
+
+/// Returns the last frame's status and body, and whether the connection is ready for another call.
+priv fn Conn.converse(mut c: Conn, request: std.bytes.Bytes, timeout: std.time.Duration, max_reply: u64, each: str -> bool) -> (u8, str, bool)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    let wait = timeout.ns.to_u64()
+    c.send(request, std.sys.Clock.now() + wait)?
+    let reply = std.bytes.Bytes.with_capacity(4096)
+    loop {
+        let size = c.receive(mut reply, std.sys.Clock.now() + wait, max_reply)?
+        let status = reply.view_of()[4]
+        let body = std.text.from_utf8_slice(reply.view_range(5, size)) catch { _ => fail Error.BadReply("the reply is not text") }
+        if status != ITEM { return (status, body, reply.len() == size) }
+        if !each(body) { return (ENDED, "", false) }
+        reply.consume(size)
+    }
+}
+
+priv fn Conn.send(mut c: Conn, request: std.bytes.Bytes, deadline: u64)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    let sent: u64 = 0
+    while sent < request.len() {
+        match try std.sys.Net.send_from(c.fd, request, sent) {
+            .Ok(n) => { sent += n }
+            .Err(e) => {
+                if !(e.kind is .WouldBlock) { fail Error.Lost }
+                c.wait(.Writable, deadline)?
+            }
+        }
+    }
+}
+
+/// Reads until `reply` starts with a whole frame and returns the frame's size. Later frames may follow it.
+priv fn Conn.receive(mut c: Conn, mut reply: std.bytes.Bytes, deadline: u64, max_reply: u64) -> u64
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    loop {
+        if reply.len() >= 4 {
+            let b = reply.view_of()
+            let need = 4 + b[0].to_u64() + b[1].to_u64() * 256 + b[2].to_u64() * 65_536 + b[3].to_u64() * 16_777_216
+            if need > max_reply { fail Error.BadReply("the reply is larger than $max_reply bytes") }
+            if need < 5 { fail Error.BadReply("the reply has no status") }
+            if reply.len() >= need { return need }
+        }
+        c.read(mut reply, deadline)?
+    }
+}
+
+priv fn Conn.read(mut c: Conn, mut into: std.bytes.Bytes, deadline: u64)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { Error } {
+    c.wait(.Readable, deadline)?
+    match try std.sys.Net.recv(c.fd, mut into) {
+        .Ok(n) => { if n == 0 { fail Error.Lost } }
+        .Err(e) => { if !(e.kind is .WouldBlock) { fail Error.Lost } }
+    }
+}
+
+/// A connection normally watches for its reply. A full send buffer makes it watch for room instead.
+priv fn Conn.wait(mut c: Conn, want: std.sys.InterestFlag, deadline: u64)
+    needs { std.sys.Clock, std.sys.Poll } fails { Error } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { fail Error.Timeout }
+    let writing = want is .Writable
+    let token = std.sys.Token { raw: 0 }
+    let events: Vec<std.sys.PollEvent> = []
+    try {
+        if writing { std.sys.Poll.modify_fd(mut c.ready, c.fd.borrow(), token, std.sys.Interest.of(.Writable))? }
+        let _ = std.sys.Poll.wait(mut c.ready, mut events, .Some(deadline - now))?
+        if writing { std.sys.Poll.modify_fd(mut c.ready, c.fd.borrow(), token, std.sys.Interest.of(.Readable))? }
+    } catch {
+        _ => fail Error.Lost
+    }
+}

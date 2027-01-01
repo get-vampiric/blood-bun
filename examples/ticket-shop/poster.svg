@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600">
+  <defs>
+    <radialGradient id="g" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#ffdf9e"/><stop offset=".22" stop-color="#e88a3c"/><stop offset=".55" stop-color="#5b2a4d"/><stop offset="1" stop-color="#160f2a"/></radialGradient>
+    <filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8" numOctaves="3" seed="4"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 .9  0 0 0 0 .8  0 0 0 .22 0"/></filter>
+    <g id="wing"><path d="M0 0C90-210 330-300 430-190 480-60 300 70 130 70 240 110 300 220 220 300 120 350 20 200 0 90Z"/></g>
+  </defs>
+  <rect width="1200" height="1600" fill="url(#g)"/>
+  <circle cx="600" cy="610" r="170" fill="#fff3d1"/>
+  <g transform="translate(600 640)" fill="#1b1230">
+    <use href="#wing"/><use href="#wing" transform="scale(-1 1)"/>
+    <ellipse rx="26" ry="150" cy="60"/><path d="M-8-80C-40-170-90-190-130-190M8-80C40-170 90-190 130-190" fill="none" stroke="#1b1230" stroke-width="9" stroke-linecap="round"/>
+    <g fill="#e88a3c"><circle cx="255" cy="-105" r="44"/><circle cx="-255" cy="-105" r="44"/><circle cx="165" cy="205" r="26"/><circle cx="-165" cy="205" r="26"/></g>
+    <g fill="#1b1230"><circle cx="255" cy="-105" r="20"/><circle cx="-255" cy="-105" r="20"/></g>
+  </g>
+  <text x="600" y="1240" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="150" fill="#fff3d1">MOTH NIGHT</text>
+  <text x="600" y="1330" text-anchor="middle" font-family="DejaVu Sans" font-size="48" fill="#ffdf9e">Bring a lamp. Leave at dawn.</text>
+  <rect width="1200" height="1600" filter="url(#n)"/>
+</svg>

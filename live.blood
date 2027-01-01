@@ -1,0 +1,130 @@
+/// The layers a program provides in `main`.
+///
+/// `Live` runs the calls. A `Journal` decides where each call waits and whether its answer is kept:
+///
+/// - `Direct` waits right where the call is made. It suits scripts, command-line programs and worker threads.
+/// - A server that runs everyone on one thread brings its own. `blood-bun` writes one for vampiric, as
+///   `npm.Vampiric`.
+namespace bun
+
+/// The call didn't happen here. The server runs the operation again where it may wait.
+@derive(Copy)
+pub struct NotNow {}
+
+pub shareable service Journal {
+    /// Runs `call` and returns its answer, or the answer it gave earlier in the same request.
+    fn ask(key: str, call: () -> str) -> str fails { NotNow };
+    /// Says that an earlier answer no longer covers what this run wants.
+    fn differ();
+}
+
+pub layer Direct: Journal {
+    fn ask(_key: str, call: () -> str) -> str fails { NotNow } { call().clone() }
+    fn differ() {}
+}
+
+/// Everything one call produced, errors included.
+@derive(std.Json)
+priv struct Said {
+    items: Vec<str> = []
+    error: Option<Error> = .None
+    /// The caller wanted no more, so there may be more.
+    stopped: bool = false
+}
+
+priv fn key(target: str, args: Args) -> str { "$target ${std.enc.hex_str(std.crypto.sha256(args.json))} ${args.fields}" }
+
+priv fn moved(target: str) -> Error {
+    Error.Refused("$target can't wait here. Call it from an operation's handler, on the handler's own thread")
+}
+
+priv fn heard(text: str) -> Said fails { Error } {
+    std.json.decode<Said>(text) catch { e => fail Error.BadReply("$e") }
+}
+
+/// Runs one call through the journal.
+pub fn Bridge.call_once(b: Bridge, target: str, args: Args, timeout_ms: u64) -> str
+    needs { Journal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let text = Journal.ask(key(target, args)) { =>
+        std.json.encode(match (try b.value(target, args, timeout_ms)) {
+            .Ok(body) => Said { items: [body] }
+            .Err(e) => Said { error: .Some(e) }
+        })
+    } ?? fail moved(target)
+    let said = heard(text)?
+    if said.error is .Some(e) { fail e }
+    said.items.get_cloned(0) ?? ""
+}
+
+/// Gives a later run the items the first one saw, in the same order. Returns whether it wanted more.
+priv fn replay(said: Said, each: str -> bool) -> bool {
+    for item in said.items { if !each(item) { return false } }
+    true
+}
+
+/// Runs one streaming call through the journal.
+pub fn Bridge.stream_once(b: Bridge, target: str, args: Args, timeout_ms: u64, each: str -> bool)
+    needs { Journal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
+    let fresh = false
+    let text = Journal.ask(key(target, args)) { =>
+        fresh = true
+        let said = Said {}
+        let ended = try b.items(target, args, timeout_ms) { item =>
+            said.items.push(item.clone())
+            let more = each(item)
+            said.stopped = !more
+            more
+        }
+        if ended is .Err(e) { said.error = .Some(e) }
+        std.json.encode(said)
+    } ?? fail moved(target)
+    let said = heard(text)?
+    if !fresh && replay(said, each) && said.stopped {
+        // This run wants items that nobody fetched. A short list must not pass for all of it.
+        Journal.differ()
+        fail Error.BadReply("$target was read only in part")
+    }
+    if said.error is .Some(e) { fail e }
+}
+
+/// The one bridge, or none if it couldn't open. It is a list because a layer can read a linear value
+/// out of one, and not out of an `Option`.
+priv fn opened(config: Config) -> Vec<Bridge>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let all = Vec.new_linear<Bridge>()
+    let first = try Bridge.open(config)
+    match move first {
+        .Ok(b) => all.push(move b)
+        .Err(_) => ()
+    }
+    all
+}
+
+priv fn shut(move all: Vec<Bridge>) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    all.drain_with { move b => b.close() }
+}
+
+priv fn absent(config: Config) -> Error { Error.Unavailable("no private folder could be made in ${config.temp}") }
+
+/// Calls the functions in `npm/index.ts`. Starts Bun on the first call and stops it when the block ends.
+pub layer Live: Packages
+    needs { Journal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let all: Vec<Bridge> = opened(Config {})
+    defer shut(move all)
+    fn call(target: str, args: Args, timeout_ms: u64) -> str fails { Error } {
+        if all.is_empty() { fail absent(Config {}) }
+        all[0].call_once(target, args, timeout_ms)?
+    }
+    fn stream(target: str, args: Args, timeout_ms: u64, each: str -> bool) fails { Error } {
+        if all.is_empty() { fail absent(Config {}) }
+        all[0].stream_once(target, args, timeout_ms, each)?
+    }
+}
+
+/// `Live` for a bridge that you opened yourself, with your own `Config`.
+pub layer Over(b: Bridge): Packages needs { Journal, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    fn call(target: str, args: Args, timeout_ms: u64) -> str fails { Error } { b.call_once(target, args, timeout_ms)? }
+    fn stream(target: str, args: Args, timeout_ms: u64, each: str -> bool) fails { Error } {
+        b.stream_once(target, args, timeout_ms, each)?
+    }
+}

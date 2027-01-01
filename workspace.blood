@@ -1,0 +1,10 @@
+// For working on this package. A project that imports it ignores this file.
+Workspace {
+    toolchain: "0.0.30"
+    members: [".", "test/probe", "test/web"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

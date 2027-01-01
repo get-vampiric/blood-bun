@@ -1,0 +1,75 @@
+/// A plain HTTP server without vampiric. `/lane` makes a slow package call on the worker pool.
+namespace web
+
+priv const FAST: u32 = 1
+priv const LANE: u32 = 3
+
+priv fn slow(b: bun.Bridge) -> http.Outcome needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let slept = try { b.call<u64>("sleep", bun.args().add(300u64), std.time.seconds(5))? } catch {
+        e => return http.Outcome.Reply(http.Response.text(502, "$e"))
+    }
+    http.Outcome.Reply(http.Response.text(200, "slept $slept"))
+}
+
+/// The last holder stops the worker.
+priv fn finish(move b: std.sync.Shared<bun.Bridge>) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    std.sync.Shared.release_with(move b) { move last => last.close() }
+}
+
+priv layer Lane(move b: std.sync.Shared<bun.Bridge>): http.WorkerHandler
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    defer finish(move b)
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome { b.with { it => slow(it) } }
+}
+
+priv layer Pages(move b: std.sync.Shared<bun.Bridge>): http.Exchange
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    defer finish(move b)
+    fn routes(mut r: http.RouterBuilder) fails { http.RouteConflict } {
+        r.add_with_plan(.Get, "/fast", FAST, http.BodyPlan.Discard)?
+        r.add_with_plan(.Get, "/lane", LANE, http.BodyPlan.Worker {})?
+    }
+    fn handle(_meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(http.Response.text(200, "fast"))
+    }
+}
+
+priv fn serve(b: std.sync.Shared<bun.Bridge>, pool: http.WorkerPool)
+    needs { http.SseHub, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio }
+    fails { http.RouteConflict, std.sys.IoError } {
+    provide { Pages(b.share()), http.WorkerLane.FromPool(pool), http.Ticker.None, http.PipeLane.None } {
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig {})?
+        defer handle.release()
+        std.sys.Stdio.write_out("${server.port()}\n") catch { _ => () }
+        server.run()?
+    }
+}
+
+/// Usage: web EXPORTS
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.SseHub.None } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        try {
+            let b = std.sync.Shared.new(bun.Bridge.open(bun.Config { entry: args[0].clone(), eager: true })?)
+            defer finish(move b)
+            let pool = http.WorkerPool.new(http.WorkerConfig {
+                offload: http.OffloadOptions { max_in_flight: 16, retry_after_secs: .Some(1) }, workers: 2,
+            })?
+            defer pool.release()
+            provide { Lane(b.share()) } {
+                scope {
+                    let lane = fork { pool.run() }
+                    let served = try {
+                        serve(b, pool)?
+                        true
+                    } catch { _ => false }
+                    pool.close()
+                    let _ = lane.join_ok()
+                    if !served { return 1 }
+                }
+            }
+            0
+        } catch { _ => 1 }
+    }
+}

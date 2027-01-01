@@ -1,0 +1,9 @@
+// The Dockerfile copies vampiric and blood-bun into packages/.
+Workspace {
+    toolchain: "0.0.30"
+    members: ["app", "packages/bun", "packages/live", "packages/server", "packages/site"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

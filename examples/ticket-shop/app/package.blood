@@ -1,0 +1,9 @@
+Package {
+    name: "tickets"
+    version: "0.1.0"
+    entry: "tickets.main"
+    deps: [
+        Dep { name: "bun", caps: [.Clock, .Fs, .Net, .Process] }
+        Dep { name: "live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

@@ -1,0 +1,163 @@
+/// A ticket shop whose work is done by npm packages. Each `npm.` function comes from `npm/index.ts`.
+/// The operations are ordinary functions. None of them says that it waits.
+namespace tickets
+
+@derive(Copy)
+struct Short {}
+impl live.Limit for Short { fn max_length() -> u64 { 200 } }
+
+@derive(Copy)
+struct Long {}
+impl live.Limit for Long { fn max_length() -> u64 { 4000 } }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Shop { payments: Vec<npm.Payment> = [] }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Empty {}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Order { amount: u32, card: live.Text<Short>, request_id: live.Id<live.Request> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Paid { request_id: live.Id<live.Request>, payment: npm.Payment }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Sales { count: u32, pence: i64 }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Event { name: live.Text<Short> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Words { markdown: live.Text<Long> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Buyer { email: live.Text<Short>, seats: u32 }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Size { width: u32 }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Text { text: str }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct Problems { problems: Vec<str> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+struct File { bytes: u64, base64: str }
+
+priv fn refused(e: bun.Error) -> live.Fault {
+    match e {
+        .Threw { code: "card_declined", .. } => live.Fault { code: "card_declined", path: "card" }
+        // The charge may exist. Retrying with the same request_id cannot charge twice.
+        _ => live.Fault { code: if e.may_have_run() { "uncertain" } else { "unavailable" } }
+    }
+}
+
+priv fn file(contents: bun.Bytes) -> File fails { live.Fault } {
+    let data = contents.data() ?? fail live.Fault { code: "unavailable" }
+    File { bytes: data.len(), base64: std.enc.base64_str(data, .Standard) }
+}
+
+fn pay(mut shop: Shop, actor: live.Actor, input: Order) -> Paid needs { bun.Packages } fails { live.Fault } {
+    let key = "${actor.id}-${input.request_id.value}"
+    let payment = npm.charge(input.amount.to_i64(), input.card.value, key) catch { e => fail refused(e) }
+    shop.payments.push(payment.clone())
+    Paid { request_id: input.request_id.clone(), payment }
+}
+
+/// Uses no npm package. The lab times it while other people's calls are out.
+fn sales(shop: Shop, _actor: live.Actor, _input: Empty) -> Sales {
+    let pence: i64 = 0
+    for payment in shop.payments { pence += payment.amount }
+    Sales { count: shop.payments.len().to_u32(), pence }
+}
+
+fn poster(_shop: Shop, _actor: live.Actor, input: Size) -> File needs { bun.Packages } fails { live.Fault } {
+    file(npm.thumbnail("poster.png", input.width.to_i64()) catch { e => fail refused(e) })?
+}
+
+fn ticket(_shop: Shop, actor: live.Actor, input: Event) -> Text needs { bun.Packages } fails { live.Fault } {
+    Text { text: npm.ticket_code("${input.name.value} / ${actor.id}") catch { e => fail refused(e) } }
+}
+
+fn receipt(shop: Shop, _actor: live.Actor, input: Event) -> File needs { bun.Packages } fails { live.Fault } {
+    let last = shop.payments.get_cloned(shop.payments.len() - 1) ?? fail live.Fault { code: "nothing_sold" }
+    file(npm.receipt(input.name.value, last) catch { e => fail refused(e) })?
+}
+
+fn sheet(shop: Shop, _actor: live.Actor, _input: Empty) -> File needs { bun.Packages } fails { live.Fault } {
+    file(npm.sales_sheet(shop.payments) catch { e => fail refused(e) })?
+}
+
+fn describe(_shop: Shop, _actor: live.Actor, input: Words) -> Text needs { bun.Packages } fails { live.Fault } {
+    Text { text: npm.description(input.markdown.value) catch { e => fail refused(e) } }
+}
+
+fn check(_shop: Shop, _actor: live.Actor, input: Buyer) -> Problems needs { bun.Packages } fails { live.Fault } {
+    let buyer = npm.CheckBuyerBuyer { email: input.email.value.clone(), seats: input.seats.to_i64() }
+    Problems { problems: npm.check_buyer(buyer) catch { e => fail refused(e) } }
+}
+
+/// Two packages, one after the other.
+fn email(_shop: Shop, actor: live.Actor, input: Event) -> Text needs { bun.Packages } fails { live.Fault } {
+    let code = npm.ticket_code("${input.name.value} / ${actor.id}") catch { e => fail refused(e) }
+    Text { text: npm.ticket_email("${actor.id}@example.com", input.name.value, code) catch { e => fail refused(e) } }
+}
+
+layer Tickets: live.Application needs { bun.Packages } {
+    fn resolve(call: live.Invocation) -> live.Resolution fails { live.Fault } {
+        let reg = live.registry(call, Shop {})?
+        let named = "{\"name\":\"Moth Night\"}"
+        reg.command(live.Spec {
+            name: "pay", grant: "use", description: "Charge a card in pence. Reuse a request ID only to retry.",
+            example: "{\"amount\":1250,\"card\":\"pm_card_visa\",\"request_id\":\"p1\"}", errors: ["card_declined", "uncertain", "unavailable"]
+        }, pay)?
+        let _ = reg.query(live.Spec { name: "sales", grant: "use", description: "Read how much was sold." }, sales)?
+        let _ = reg.query(live.Spec { name: "poster", grant: "use", description: "Shrink the poster.", example: "{\"width\":240}" }, poster)?
+        let _ = reg.query(live.Spec { name: "ticket", grant: "use", description: "Draw a ticket code.", example: named.clone() }, ticket)?
+        let _ = reg.query(live.Spec { name: "receipt", grant: "use", description: "Write a PDF for the last payment.", example: named.clone() }, receipt)?
+        let _ = reg.query(live.Spec { name: "sheet", grant: "use", description: "Write a spreadsheet of every payment." }, sheet)?
+        let _ = reg.query(live.Spec { name: "describe", grant: "use", description: "Turn Markdown into safe HTML.", example: "{\"markdown\":\"**hi**\"}" }, describe)?
+        let _ = reg.query(live.Spec { name: "check", grant: "use", description: "Check a buyer.", example: "{\"email\":\"a@example.com\",\"seats\":2}" }, check)?
+        let _ = reg.query(live.Spec { name: "email", grant: "use", description: "Write the email for a ticket.", example: named }, email)?
+        reg.finish()?
+    }
+}
+
+priv fn serve(args: [str], port: u16) -> u8 needs { live.Application, std.sys.Host, std.tasks.Tasks } {
+    let people = [live.Actor { id: "ada", room: "shop", grants: ["use"] }, live.Actor { id: "bo", room: "shop", grants: ["use"] }]
+    live.cli(args, people, port) catch {
+        _ => {
+            std.sys.Stdio.eprintln("the shop could not start")
+            return 1
+        }
+    }
+    0
+}
+
+/// `tickets wrong ...` runs the same shop without `live.Background`, so each npm call stops the server.
+/// It exists only for the comparison in the lab.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if !args.is_empty() && args[0] == "wrong" {
+            let rest: Vec<str> = []
+            for i in 1..args.len() { rest.push(args[i].clone()) }
+            return provide { bun.Direct, bun.Live, Tickets } { serve(rest, 4318) }
+        }
+        provide { live.Background, npm.Vampiric, bun.Live, Tickets } { serve(args, 4317) }
+    }
+}

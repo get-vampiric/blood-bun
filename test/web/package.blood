@@ -1,0 +1,10 @@
+Package {
+    name: "web"
+    version: "0.1.0"
+    entry: "web.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "bun", caps: [.Clock, .Fs, .Net, .Process] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

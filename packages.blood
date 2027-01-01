@@ -1,0 +1,40 @@
+/// What generated code calls. Provide `bun.Live` in an app, or your own layer in a test.
+namespace bun
+
+pub shareable service Packages {
+    /// Runs one exported function and returns its JSON result.
+    fn call(target: str, args: Args, timeout_ms: u64) -> str fails { Error };
+    /// Runs one exported function that streams. `each` returns whether to continue.
+    fn stream(target: str, args: Args, timeout_ms: u64, each: str -> bool) fails { Error };
+}
+
+/// File contents. JavaScript sees a `Uint8Array`.
+@derive(std.Json, std.JsonSchema)
+pub struct Bytes { @std.Json(rename: "$$bytes") priv base64: Vec<str> }
+
+pub fn Bytes.of(data: [u8]) -> Bytes { Bytes { base64: [std.enc.base64_str(data, .Standard)] } }
+
+pub fn Bytes.data(b: Bytes) -> Vec<u8> fails { std.Malformed } {
+    std.enc.base64_decode_vec(std.bytes.of_str(b.base64.get_cloned(0) ?? "").view_of(), .Standard)?
+}
+
+/// Calls an exported function. Generated code uses this.
+pub fn run<R: std.Json>(target: str, args: Args, timeout_ms: u64) -> R needs { Packages } fails { Error } {
+    let body = Packages.call(target, args, timeout_ms)?
+    std.json.decode<R>(body) catch { e => fail Error.BadReply("$e") }
+}
+
+/// Calls a streaming function and passes on each decoded item. Generated code uses this.
+pub fn run_stream<T: std.Json>(target: str, args: Args, timeout_ms: u64, each: T -> bool) needs { Packages } fails { Error } {
+    let bad = ""
+    Packages.stream(target, args, timeout_ms) { body =>
+        match try std.json.decode<T>(body) {
+            .Ok(item) => each(item)
+            .Err(e) => {
+                bad = "$e"
+                false
+            }
+        }
+    }?
+    if !bad.is_empty() { fail Error.BadReply(bad) }
+}

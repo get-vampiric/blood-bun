@@ -1,0 +1,24 @@
+{
+  "name": "npm",
+  "private": true,
+  "type": "module",
+  "blood": {
+    "app": "app"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "marked": "18.4.5",
+    "nodemailer": "11.4.1",
+    "pdf-lib": "1.17.1",
+    "qrcode": "1.5.4",
+    "sanitize-html": "2.19.0",
+    "sharp": "0.35.6",
+    "stripe": "23.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "8.0.2",
+    "@types/qrcode": "1.5.6",
+    "@types/sanitize-html": "2.16.2"
+  }
+}
