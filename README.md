@@ -16,6 +16,14 @@ You need Linux, Blood 0.0.30 and Bun 1.4 or later. Install the command once.
 bun add --global github:get-vampiric/blood-bun#v0.1.0
 ```
 
+While this repository is private, that command gets a 404, because Bun downloads without your GitHub sign-in. Use a clone instead.
+
+```sh
+git clone --branch v0.1.0 https://github.com/get-vampiric/blood-bun.git
+export BLOOD_BUN_SOURCE="file://$PWD/blood-bun" BLOOD_PKG_ALLOW_LOCAL=1
+bun add --global "git+$BLOOD_BUN_SOURCE#v0.1.0"
+```
+
 Then, inside a Blood project, name the packages you want.
 
 ```sh
@@ -96,8 +104,9 @@ From `lab/check.mjs` and `test/measure.mjs` in Linux containers with four CPUs. 
 | Their slowest read during a 3 second payment | 2.4 ms, and 2,985 ms the wrong way |
 | Reads a second from 16 people | 45,014, and 43,818 with 184 npm calls a second |
 | Blood server memory, before and after | 7 MB and 11 MB |
-| Bun memory | 53 MB with two packages loaded, 173 MB with the ticket shop's |
-| First call, which starts Bun | 0.03 s with two packages, 0.3 s with the ticket shop's |
+| Bun memory | 53 MB idle, 173 MB after using all the ticket shop's packages |
+| Starting Bun | 0.03 s, and 0.3 to 0.5 s for a first call that also loads the ticket shop's packages |
+| Stripe calls a second, 8 at once, without vampiric | 9,810, and 26,595 in Bun alone |
 
 ## What can cross
 
