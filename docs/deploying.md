@@ -38,4 +38,4 @@ The program looks for `npm/index.ts` in the folder it starts from. If that diffe
 
 ## Platforms
 
-Linux on x86-64.
+Every change is tested on Linux (x86-64 and ARM) and macOS (Apple silicon). Windows is untested.

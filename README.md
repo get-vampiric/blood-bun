@@ -16,12 +16,12 @@ Change `stripe` to the package you want, and paste this in your Blood project.
 ```text
 Use the npm package `stripe` from this Blood project, through blood-bun.
 
-1. Install it: bun add --global github:get-vampiric/blood-bun#v0.3.0
+1. Install it into ~/.bun/bin: bun add --global github:get-vampiric/blood-bun#v0.3.0
 2. Run `blood-bun guide` and follow it.
 3. Run the program and show me the real result.
 ```
 
-That is the whole setup. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux, Blood 0.0.30 and Bun 1.4 or later.
+That is the whole setup. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux or macOS, Blood 0.0.30 and Bun 1.4 or later.
 
 ## What your agent writes
 
@@ -102,7 +102,7 @@ pub fn main() {
 | Stripe call, one at a time | 0.38 ms | 0.26 ms |
 | Stripe calls a second, 8 at once | 8,694 | 26,001 |
 
-In an app built with vampiric, our web framework that isn't released yet, a package that waits doesn't hold up anyone else. During a 3 second payment, the slowest read for other people took **under 5 ms**. On a server that blocks it took 3 seconds.
+In an app built with vampiric, our web framework that isn't released yet, a package that waits doesn't hold up anyone else. During a 3 second payment, the slowest read for other people took **under 10 ms**. On a server that blocks it took 3 seconds.
 
 Bun itself uses 54 MB of memory, and about 180 MB with all eight of the ticket shop's packages loaded. These are from Linux containers with four CPUs, with a local stand-in for Stripe's server. [Run them yourself](AGENTS.md).
 

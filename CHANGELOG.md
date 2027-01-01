@@ -16,6 +16,7 @@ To move a project, install this version and run `blood-bun add`.
 - `BLOOD_BUN_ENTRY` sets where `npm/index.ts` is.
 - `add` upgrades a project, understands a `main` with one layer to a line, lists packages whose install script was skipped, and leaves nothing behind when a package can't be installed.
 - `--json` covers every error.
+- Tested on ARM Linux and macOS as well as x86-64 Linux.
 - [Deploying](docs/deploying.md) has a Dockerfile and the limits.
 
 ## 0.2.0
