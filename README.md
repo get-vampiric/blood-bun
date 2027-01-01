@@ -23,7 +23,7 @@ Use the npm package `stripe` from this Blood project, through blood-bun.
 3. Run the program and show me the real result.
 ```
 
-That is the whole setup. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux, Blood 0.0.30 and Bun 1.4 or later. While this repository is private, Git must also be signed in to GitHub (`gh auth setup-git`).
+That is the whole setup. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux, Blood 0.0.30 and Bun 1.4 or later.
 
 ## What your agent writes
 
@@ -90,7 +90,7 @@ pub fn main() {
 | [chat](examples/chat) | Streams a model's answer with the AI SDK |
 | [card](examples/card) | Draws social cards from JSX, including the banner above |
 | [markdown](examples/markdown) | Turns Markdown into a page with highlighted code |
-| [ticket-shop](examples/ticket-shop) | Eight packages in one vampiric app, with a live page |
+| [ticket-shop](examples/ticket-shop) | Eight packages in one vampiric app, with a live page. You can't build it until vampiric is released. |
 
 ![The ticket shop's page runs eight packages, then shows one slow payment in vampiric and on a server that blocks](docs/demo.gif)
 
@@ -102,7 +102,7 @@ pub fn main() {
 | Stripe call, one at a time | 0.38 ms | 0.26 ms |
 | Stripe calls a second, 8 at once | 8,694 | 26,001 |
 
-In a [vampiric](https://github.com/get-vampiric/vampiric) app, a package that waits doesn't hold up anyone else. During a 3 second payment, the slowest read for other people took **under 5 ms**. On a server that blocks it took 3 seconds.
+In an app built with vampiric, our web framework that isn't released yet, a package that waits doesn't hold up anyone else. During a 3 second payment, the slowest read for other people took **under 5 ms**. On a server that blocks it took 3 seconds.
 
 Bun itself uses 54 MB of memory, and about 180 MB with all eight of the ticket shop's packages loaded. These are from Linux containers with four CPUs, with a local stand-in for Stripe's server. [Run them yourself](AGENTS.md).
 
