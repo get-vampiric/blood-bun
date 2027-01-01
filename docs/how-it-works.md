@@ -8,11 +8,11 @@ your program (Blood)  ──  loopback connection  ──  one Bun process  ─�
 2. The first call starts Bun. It loads your file once and stays running until your program exits. A program that never calls a package never starts Bun.
 3. Each call sends its arguments to Bun and waits for the answer. Calls on different threads overlap.
 
-The Bun program is part of the Blood package. It is written to a private temporary folder at start, so there is nothing else to install or deploy beside Bun itself and `npm/`.
+The Bun program is part of the Blood package. It is written to a private temporary folder on the first call and removed at the end, even if your program is killed, so there is nothing else to install or deploy beside Bun itself and `npm/`.
 
 Both sides prove themselves with a secret from that folder before anything is sent. Only functions you export can be called.
 
-If Bun dies, calls in progress fail with `Lost` and the next call starts another one. If your program dies, Bun stops.
+If Bun dies, calls in progress fail with `Lost` and the next call starts another one. If your program dies, Bun stops. Work registered with `onExit` gets up to five seconds first.
 
 ## What to know first
 

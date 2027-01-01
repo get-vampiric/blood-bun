@@ -145,7 +145,7 @@ test('a worker that was killed between calls costs nobody an error', () => {
 test('a missing runtime or a broken export file fails at startup with a reason', async () => {
   for (const [args, reason] of [
     [['hold', 'test/exports.mjs', '/tmp', '', '0', '0', '0', 'no-such-runtime'], /no-such-runtime could not start.*bun\.sh/],
-    [['hold', 'test/missing.mjs', '/tmp'], /exited while loading/],
+    [['hold', 'test/missing.mjs', '/tmp'], /there is no .*missing\.mjs/],
   ]) {
     const child = spawn('probe', args, { stdio: ['ignore', 'pipe', 'ignore'] })
     const [line] = await once(createInterface({ input: child.stdout }), 'line')

@@ -8,7 +8,7 @@ pub struct Config {
     /// The module whose exported functions Blood may call, relative to where the program runs.
     pub entry: str = "npm/index.ts"
     pub runtime: str = "bun"
-    /// Where the private folder for the worker goes.
+    /// Where the private folder for the worker goes. The first call makes it.
     pub temp: str = "/tmp"
     pub max_calls: u64 = 64
     pub max_reply: u64 = 16_777_216
@@ -44,22 +44,33 @@ pub fn Error.may_have_run(e: Error) -> bool {
 }
 
 /// Positional arguments for one call, encoded as they are added.
-pub struct Args { priv json: str, priv fields: str = "" }
+pub struct Args { priv json: str, priv fields: str = "", priv files: str = "" }
 
 pub fn args() -> Args { Args { json: "" } }
 
 /// Has Bun drop every result field that `fields` leaves out. Generated code fills this in.
-pub fn Args.keep(move a: Args, fields: str) -> Args { Args { json: a.json.clone(), fields: fields.clone() } }
+pub fn Args.keep(move a: Args, fields: str) -> Args { Args { json: a.json.clone(), fields: fields.clone(), files: a.files.clone() } }
 
-/// The request body: `[arguments]`, or `[arguments, fields]` when the result is filtered.
-priv fn Args.body(a: Args) -> str { if a.fields.is_empty() { "[[${a.json}]]" } else { "[[${a.json}],${a.fields}]" } }
+/// Says which arguments hold `Bytes`. Without this, Bun looks for them everywhere, and JSON from a user could
+/// pass for a file. Generated code fills this in for a function that takes free-form JSON.
+pub fn Args.files(move a: Args, files: str) -> Args { Args { json: a.json.clone(), fields: a.fields.clone(), files: files.clone() } }
+
+/// What follows the arguments in a request: the result's fields and the arguments' files, when there are any.
+priv fn Args.rest(a: Args) -> str {
+    if a.files.is_empty() { return if a.fields.is_empty() { "" } else { ",${a.fields}" } }
+    ",${if a.fields.is_empty() { "0" } else { a.fields.clone() }},${a.files}"
+}
+
+/// The request body.
+priv fn Args.body(a: Args) -> str { "[[${a.json}]${a.rest()}]" }
 
 /// The arguments as they are sent, for a layer that compares calls.
 pub fn Args.text(a: Args) -> str { a.body() }
 
 pub fn Args.add<T: std.Json>(move a: Args, value: T) -> Args {
     let next = std.json.encode(value)
-    if a.json.is_empty() { Args { json: move next } } else { Args { json: "${a.json},$next" } }
+    if a.json.is_empty() { a.json = move next } else { a.json = "${a.json},$next" }
+    a
 }
 
 /// Adds an optional argument. JavaScript sees `.None` as `undefined`, so its default applies.
@@ -82,26 +93,35 @@ priv linear struct Worker {
     silent: Option<u64>
     /// The last failed start, for everyone who was already waiting for it.
     failed: Option<(u64, Error)>
-    /// Holds the worker script and its address. Removed when the bridge closes.
-    dir: std.test.TempDir
+    /// Holds the worker script and its address. Made for the first start, and removed when the bridge closes.
+    dir: Option<std.test.TempDir>
+    path: str
 }
 
 /// Any program on this computer can reach a loopback port. So the worker makes two secrets and writes them
 /// into the private folder. The app opens with `hello`, and the worker must answer with `proof`.
 @derive(std.Json)
-priv struct Address { port: u16 = 0, hello: str = "", proof: str = "" }
+priv struct Address {
+    port: u16 = 0
+    hello: str = ""
+    proof: str = ""
+    /// Why the worker gave up, if it did.
+    error: str = ""
+}
 
 priv linear struct Conn { fd: std.os.Fd, ready: std.sys.Poller, generation: u64 }
 
 /// Threads may share one bridge through `std.sync.Shared`.
 pub struct Bridge {
     priv config: Config
-    priv path: str
     priv state: std.sync.Mutex<Worker>
 }
 
 /// How long the worker may ignore everyone while calls are out.
 priv const SILENCE_NS: u64 = 5_000_000_000
+
+/// How long a package may take to finish when the program ends. The worker's own limit is a second shorter.
+priv const EXIT_NS: u64 = 6_000_000_000
 
 /// The worker's own limit, checked before anything is sent.
 priv const MAX_REQUEST: u64 = 16_777_216
@@ -109,37 +129,33 @@ priv const MAX_REQUEST: u64 = 16_777_216
 priv const VALUE: u8 = 0
 priv const REFUSED: u8 = 2
 priv const ITEM: u8 = 3
+priv const UNSENDABLE: u8 = 4
 /// The caller stopped a stream early. The worker never sends this.
 priv const ENDED: u8 = 255
 
 @derive(std.Json)
 priv struct Thrown { name: str = "", message: str = "", code: str = "", status: u64 = 0 }
 
-/// Gets a private folder ready, and starts Bun at once if `eager` is on.
+/// Gets ready for calls, and starts Bun at once if `eager` is on.
 pub fn Bridge.open(config: Config) -> Bridge
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
-    let dir = std.test.TempDir.new_in(config.temp, "bun") catch { e => fail Error.Unavailable("no private folder in ${config.temp}: $e") }
-    let path = dir.path().clone()
-    let written = try std.sys.Fs.write_atomic("$path/worker.mjs", WORKER)
-    if written is .Err(e) {
-        std.test.TempDir.close_quiet(move dir)
-        fail Error.Unavailable("worker file: $e")
-    }
-    let worker = Worker { child: .None, generation: 0, address: Address {}, idle: Vec.new_linear<Conn>(), in_use: 0, silent: .None, failed: .None, dir }
+    let worker = Worker { child: .None, generation: 0, address: Address {}, idle: Vec.new_linear<Conn>(), in_use: 0, silent: .None, failed: .None, dir: .None, path: "" }
     if config.eager {
-        start(config, path, mut worker) catch {
+        start(config, mut worker) catch {
             e => {
                 discard(move worker)
                 fail e
             }
         }
     }
-    Bridge { config: config.clone(), path, state: std.sync.Mutex.new(move worker) }
+    Bridge { config: config.clone(), state: std.sync.Mutex.new(move worker) }
 }
 
 pub fn Bridge.close(move b: Bridge) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let Bridge { state, .. } = move b
-    discard(std.sync.Mutex.into_inner(move state))
+    let worker = std.sync.Mutex.into_inner(move state)
+    finish(mut worker)
+    discard(move worker)
 }
 
 /// Process ID of the current worker, for monitoring.
@@ -153,7 +169,12 @@ pub fn Bridge.pid(b: Bridge) -> u32 {
 pub fn Bridge.call<R: std.Json>(b: Bridge, target: str, args: Args, timeout: std.time.Duration) -> R
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } fails { Error } {
     let body = plain(b, target, args, timeout)?
-    std.json.decode<R>(body) catch { e => fail Error.BadReply("$e") }
+    decoded<R>(target, body)?
+}
+
+/// Reads an answer as the type that Blood expects.
+priv fn decoded<R: std.Json>(target: str, body: str) -> R fails { Error } {
+    std.json.decode<R>(body) catch { e => fail Error.BadReply("$target did not return what its type says: ${e.format()}") }
 }
 
 /// Runs a call and returns its JSON. Layers of `bun.Packages` build on this and `items`.
@@ -201,6 +222,7 @@ priv fn request(b: Bridge, target: str, args: Args, timeout: std.time.Duration, 
     if status == VALUE { return body }
     let t = std.json.decode<Thrown>(body) catch { e => fail Error.BadReply("$e") }
     if status == REFUSED { fail Error.Refused(t.message) }
+    if status == UNSENDABLE { fail Error.BadReply("$target ran, but ${t.message}") }
     fail Error.Threw { name: t.name, message: t.message, code: t.code, status: t.status }
 }
 
@@ -236,7 +258,7 @@ priv fn Bridge.reserve(b: Bridge) -> (Option<Conn>, Address, u64)
         if !running(mut w) {
             if w.failed is .Some((at, e)) { if asked <= at { fail e.clone() } }
             stop(mut w)
-            start(b.config, b.path, mut w) catch {
+            start(b.config, mut w) catch {
                 e => {
                     w.failed = .Some((std.sys.Clock.now(), e.clone()))
                     fail e
@@ -363,8 +385,25 @@ priv fn Conn.close(move c: Conn) needs { std.sys.Net, std.sys.Poll } {
     std.sys.Net.close_quiet(move fd)
 }
 
-priv fn start(config: Config, dir: str, mut w: Worker)
+/// Makes the private folder and puts the worker in it, unless an earlier start did.
+priv fn settle(config: Config, mut w: Worker) needs { std.sys.Fs } fails { Error } {
+    if !w.path.is_empty() { return }
+    let dir = std.test.TempDir.new_in(config.temp, "bun") catch { e => fail Error.Unavailable("no private folder in ${config.temp}: $e") }
+    let path = dir.path().clone()
+    let written = try std.sys.Fs.write_atomic("$path/worker.mjs", WORKER)
+    if written is .Err(e) {
+        std.test.TempDir.close_quiet(move dir)
+        fail Error.Unavailable("worker file: $e")
+    }
+    let old = std.mem.replace(mut w.dir, .Some(move dir))
+    if move old is .Some(d) { std.test.TempDir.close_quiet(move d) }
+    w.path = move path
+}
+
+priv fn start(config: Config, mut w: Worker)
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Error } {
+    settle(config, mut w)?
+    let dir = w.path.clone()
     w.generation += 1
     w.silent = .None
     let address = "$dir/${w.generation}.json"
@@ -378,21 +417,28 @@ priv fn start(config: Config, dir: str, mut w: Worker)
     }
     let deadline = std.sys.Clock.now() + config.start_timeout.ns.to_u64()
     loop {
+        // Looks for an exit first. A worker that gives up says why before it goes.
+        let exited = !((try child.try_wait()) is .Ok(.None))
         let written: Option<str> = try std.sys.Fs.read_text(address)
         if written is .Some(text) {
+            // It holds the secrets, and nobody needs it again.
+            std.sys.Fs.remove(address) catch { _ => () }
             w.address = std.json.decode<Address>(text) catch {
                 e => {
                     child.abort()
                     fail Error.Unavailable("the worker's address: $e")
                 }
             }
+            if !w.address.error.is_empty() {
+                child.abort()
+                fail Error.Unavailable(w.address.error.clone())
+            }
             keep(mut w, move child)
             return
         }
-        let exited = !((try child.try_wait()) is .Ok(.None))
         if exited || std.sys.Clock.now() > deadline {
             child.abort()
-            fail Error.Unavailable(if exited { "the worker exited while loading ${config.entry}" } else { "the worker did not start in time" })
+            fail Error.Unavailable(if exited { "Bun exited while loading ${config.entry}" } else { "the worker did not start in time" })
         }
         std.sys.Clock.sleep(std.time.millis(1))
     }
@@ -405,11 +451,22 @@ priv fn stop(mut w: Worker) needs { std.sys.Net, std.sys.Poll, std.sys.Process }
     if move child is .Some(c) { c.abort() }
 }
 
+/// Lets packages that asked for it finish their work. Anyone else is not worth waiting for.
+priv fn finish(mut w: Worker) needs { std.sys.Fs, std.sys.Process } {
+    if w.path.is_empty() || !(std.sys.Fs.exists("${w.path}/finishing") ?? false) { return }
+    let child = std.mem.take(mut w.child)
+    if move child is .Some(c) {
+        c.close_stdin()
+        let _ = try c.wait_within(EXIT_NS)
+        c.abort()
+    }
+}
+
 priv fn discard(move w: Worker) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     let Worker { child, idle, dir, .. } = move w
     idle.drain_with { move conn => conn.close() }
     if move child is .Some(c) { c.abort() }
-    std.test.TempDir.close_quiet(move dir)
+    if move dir is .Some(d) { std.test.TempDir.close_quiet(move d) }
 }
 
 priv fn running(mut w: Worker) -> bool needs { std.sys.Process } {
@@ -462,19 +519,17 @@ priv fn imprecise(json: str) -> bool {
 
 priv fn frame(target: str, args: Args) -> std.bytes.Bytes {
     // A file can make these megabytes long, so they are written once, straight into the frame.
-    let (open, close) = if args.fields.is_empty() { ("[[", "]]") } else { ("[[", "],") }
-    let size = 2 + target.len() + open.len() + args.json.len() + close.len() + args.fields.len() + (if args.fields.is_empty() { 0 } else { 1 })
+    let rest = args.rest()
+    let size = 2 + target.len() + args.json.len() + rest.len() + 4
     let out = std.bytes.Bytes.with_capacity(4 + size)
     out.push_u32_le(size.to_u32())
     out.push_u16_le(target.len().to_u16())
     out.push_str(target)
-    out.push_str(open)
+    out.push_str("[[")
     out.push_str(args.json)
-    out.push_str(close)
-    if !args.fields.is_empty() {
-        out.push_str(args.fields)
-        out.push_str("]")
-    }
+    out.push_str("]")
+    out.push_str(rest)
+    out.push_str("]")
     out
 }
 

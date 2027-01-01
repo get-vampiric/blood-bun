@@ -13,11 +13,13 @@ You write a TypeScript function in `npm/index.ts`. `blood-bun generate` writes t
 
 Run these in the Blood project. Every command takes `--json`.
 
-1. `blood-bun add <package> --json` installs the package, adds the Blood dependency and edits `main`. If `todo` is not empty, make those edits yourself.
+1. `blood-bun add <package> --json` installs the package, adds the Blood dependency and edits `main`. If `todo` is not empty, make those edits yourself. `scripts_not_run` lists packages whose install script was skipped. Most work without it.
 2. Replace the sample in `npm/index.ts` with the functions you need. Give every parameter and result a type. Return only the fields Blood uses.
 3. `blood-bun generate --json` returns `functions`, the exact Blood signatures. On an error it names the file, the line and the fix.
 4. Call them as `npm.<name>` from Blood. Names become snake case, so `salesSheet` is `npm.sales_sheet`.
 5. `blood check --all-errors`, then run the program and look at the real result.
+
+To move a project to a newer blood-bun, install that version and run `blood-bun add` with no package.
 
 Commit `npm.blood`, `npm/index.ts`, `npm/types.ts`, `npm/package.json` and `npm/bun.lock`. In CI, install with `bun install --frozen-lockfile --ignore-scripts` in `npm/`, then run `blood-bun generate --check`.
 
@@ -80,15 +82,36 @@ npm.answer(question) { word =>
 }?
 ```
 
+## Long calls and shutdown
+
+`npm/types.ts` has two helpers.
+
+```ts
+import { onExit, signal } from './types.ts'
+
+/** @timeout 5s */
+export async function price(id: string): Promise<string> {
+  const reply = await fetch(`https://example.com/prices/${id}`, { signal: signal() })
+  return reply.text()
+}
+
+onExit(() => analytics.flush())
+```
+
+- `signal()` aborts when Blood stops waiting. Without it, a call that timed out keeps running in Bun.
+- `onExit()` runs when the program ends and gets up to five seconds. Use it for packages that send in batches, such as analytics. Without it, Bun stops at once.
+
 ## Errors
 
 | | |
 |---|---|
-| `Threw` | The package threw. Has its `message`, `code` and HTTP `status`. |
+| `Threw` | The package threw. Has its `name`, `message`, `code` and HTTP `status`. |
 | `Timeout` | No answer in 30 seconds. Write `@timeout 5s` in the function's comment to change that. |
 | `Lost` | Bun died during the call. The next call starts a new one. |
-| `BadReply` | The answer didn't fit the declared type or size. |
-| `Unavailable`, `Busy`, `Refused` | The call never ran. |
+| `BadReply` | The call ran, but its answer didn't fit the declared type or size. |
+| `Unavailable` | The call never ran. `reason` says why Bun could not start. |
+| `Busy` | The call never ran, because 64 others were waiting. |
+| `Refused` | The call never ran. `reason` says why. |
 
 Nothing is retried for you. Before a retry, check `may_have_run()`. If it is true and the call changes something, retry only with the same idempotency key.
 
@@ -97,4 +120,5 @@ Nothing is retried for you. Before a retry, check `may_have_run()`. If it is tru
 - Never edit `npm.blood`. Change `npm/index.ts` and generate again.
 - Packages' install scripts stay off. If a package needs its script, tell the user instead of turning scripts on.
 - Ask before adding a package the user didn't name. It runs with the program's permissions.
+- Start the program from the folder that holds `npm/`, or set `BLOOD_BUN_ENTRY` to the full path of `npm/index.ts`.
 - Read keys from the environment in `npm/index.ts`. Never write them in code.

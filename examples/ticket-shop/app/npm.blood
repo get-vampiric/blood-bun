@@ -18,7 +18,7 @@ pub struct CheckBuyerBuyer {
 
 /// Charges a card in pence. Reuse `key` to retry without charging twice.
 pub fn charge(amount: i64, card: str, key: str) -> Payment needs { bun.Packages } fails { bun.Error } {
-    bun.run<Payment>("charge", bun.args().add(amount).add(card).add(key).keep("{\"id\":0,\"amount\":0,\"status\":0}"), 10000)?
+    bun.run<Payment>("charge", bun.args().add(amount).add(card).add(key).keep("{\"id\":0,\"amount\":\"i\",\"status\":0}"), 10000)?
 }
 
 /// Shrinks a picture and returns it as WebP. Bun runs on the same computer, so a path is enough.

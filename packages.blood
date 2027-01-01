@@ -21,20 +21,20 @@ pub fn Bytes.data(b: Bytes) -> Vec<u8> fails { std.Malformed } {
 /// Calls an exported function. Generated code uses this.
 pub fn run<R: std.Json>(target: str, args: Args, timeout_ms: u64) -> R needs { Packages } fails { Error } {
     let body = Packages.call(target, args, timeout_ms)?
-    std.json.decode<R>(body) catch { e => fail Error.BadReply("$e") }
+    decoded<R>(target, body)?
 }
 
 /// Calls a streaming function and passes on each decoded item. Generated code uses this.
 pub fn run_stream<T: std.Json>(target: str, args: Args, timeout_ms: u64, each: T -> bool) needs { Packages } fails { Error } {
-    let bad = ""
+    let bad: Option<Error> = .None
     Packages.stream(target, args, timeout_ms) { body =>
-        match try std.json.decode<T>(body) {
+        match try decoded<T>(target, body) {
             .Ok(item) => each(item)
             .Err(e) => {
-                bad = "$e"
+                bad = .Some(e.clone())
                 false
             }
         }
     }?
-    if !bad.is_empty() { fail Error.BadReply(bad) }
+    if bad is .Some(e) { fail e.clone() }
 }

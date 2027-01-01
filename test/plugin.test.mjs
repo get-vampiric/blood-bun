@@ -23,7 +23,7 @@ test('names, documentation, whole numbers and timeouts carry over', () => {
      * @timeout 2s */
     export async function addVAT(netPence: Int, type?: string): Promise<Int> { return netPence * 2 }`)
   assert.match(blood, /\/\/\/ Adds tax\.\npub fn add_vat\(net_pence: i64, r#type: Option<str> = \.None\) -> i64 /)
-  assert.match(blood, /bun\.run<i64>\("addVAT", bun\.args\(\)\.add\(net_pence\)\.maybe\(r#type\), 2000\)/)
+  assert.match(blood, /bun\.run<i64>\("addVAT", bun\.args\(\)\.add\(net_pence\)\.maybe\(r#type\)\.keep\("\\"i\\""\), 2000\)/)
 })
 
 test('inferred results become records, nested lists and maps', () => {
@@ -53,6 +53,31 @@ test('a pair of values becomes a Blood tuple', () => {
   assert.match(blood, /pub fn route\(from: \(f64, f64\)\) -> Vec<Stop>/)
   assert.match(blood, /pub fn split\(s: str\) -> \(str, SplitResult2\)/)
   assert.ok(blood.includes('.keep("{\\"()\\":[0,{\\"id\\":0}]}")'), blood)
+})
+
+test('names that would clash in Blood get another one', () => {
+  const blood = from(`export interface Option { id: string }
+    export async function* f(each: string, bun: string, userId: string, user_id: string): AsyncGenerator<Option> { yield { id: each } }`)
+  assert.match(blood, /pub struct FItem \{/)
+  assert.match(blood, /pub fn f\(each_2: str, bun_2: str, user_id: str, user_id_2: str, each: FItem -> bool\)/)
+})
+
+test('a required argument that may be undefined reaches JavaScript as undefined', () => {
+  const blood = from('export const f = (a: string | undefined, b: string | null) => 1')
+  assert.match(blood, /\.maybe\(a\)\.add\(b\)/)
+})
+
+test('whole numbers are checked, and a function without a result sends none', () => {
+  const blood = from(`${int} export const ids = (): { all: Int[], size: number } => ({ all: [], size: 1 })\nexport const quiet: () => void = () => {}`)
+  assert.ok(blood.includes('.keep("{\\"all\\":[\\"i\\"],\\"size\\":0}")'), blood)
+  assert.ok(blood.includes('"quiet", bun.args().keep("null")'), blood)
+})
+
+test('a function that takes free-form JSON says where its files are', () => {
+  const blood = from(`export const save = (data: unknown, doc: { name: string, files: Uint8Array[] }) => 1
+    export const plain = (doc: { file: Uint8Array, tags: Record<string, string> }) => 1`)
+  assert.ok(blood.includes('.files("[0,{\\"files\\":[\\"b\\"]}]")'), blood)
+  assert.equal(blood.match(/\.files\(/g).length, 1)
 })
 
 const refused = {

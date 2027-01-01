@@ -28,17 +28,17 @@ pub struct Payment {
 
 /// Creates a customer. Reuse `key` to retry safely.
 pub fn create_customer(input: CreateCustomerInput, key: str) -> Customer needs { bun.Packages } fails { bun.Error } {
-    bun.run<Customer>("createCustomer", bun.args().add(input).add(key).keep("{\"id\":0,\"email\":0,\"createdAt\":0,\"metadata\":0}"), 30000)?
+    bun.run<Customer>("createCustomer", bun.args().add(input).add(key).keep("{\"id\":0,\"email\":0,\"createdAt\":\"i\",\"metadata\":0}"), 30000)?
 }
 
 /// Charges a card. Amounts are in pence. Stripe returns far more than a Payment, and the rest never leaves Bun.
 pub fn charge(amount: i64, payment_method: str, key: str) -> Payment needs { bun.Packages } fails { bun.Error } {
-    bun.run<Payment>("charge", bun.args().add(amount).add(payment_method).add(key).keep("{\"id\":0,\"amount\":0,\"status\":0}"), 10000)?
+    bun.run<Payment>("charge", bun.args().add(amount).add(payment_method).add(key).keep("{\"id\":0,\"amount\":\"i\",\"status\":0}"), 10000)?
 }
 
 /// Every customer, one at a time. Stripe's package fetches the pages.
 pub fn customers(page_size: Option<i64> = .None, each: Customer -> bool) needs { bun.Packages } fails { bun.Error } {
-    bun.run_stream<Customer>("customers", bun.args().maybe(page_size).keep("{\"id\":0,\"email\":0,\"createdAt\":0,\"metadata\":0}"), 30000, each)?
+    bun.run_stream<Customer>("customers", bun.args().maybe(page_size).keep("{\"id\":0,\"email\":0,\"createdAt\":\"i\",\"metadata\":0}"), 30000, each)?
 }
 
 /// Turns Markdown into HTML. It does not remove unsafe markup.

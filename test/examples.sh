@@ -6,18 +6,17 @@ cd "$(dirname "$0")/.."
 here=$PWD
 version=$(bun -e 'console.log(require("./package.json").version)')
 work=$(mktemp -d)
-# Stands in for GitHub, so the README's own install lines run against this code.
+# Stands in for GitHub, so the steps run against this code.
 mkdir "$work/src" && cp -r *.blood js skills package.json bun.lock README.md "$work/src/"
 git -C "$work/src" init -q && git -C "$work/src" add -A
 git -C "$work/src" -c user.name=test -c user.email=test@example.com commit -qm x
 git -C "$work/src" tag "v$version"
-git config --global "url.file://$work/src.insteadOf" https://github.com/get-vampiric/blood-bun
-git config --global --add "url.file://$work/src.insteadOf" https://github.com/get-vampiric/blood-bun.git
 export BLOOD_PKG_ALLOW_LOCAL=1 BLOOD_BUN_SOURCE="file://$work/src"
 export PATH="$HOME/.bun/bin:$PATH"
-sed -n 's/^   \(git clone .*\|bun add --global .*\)$/\1/p' README.md > "$work/install.sh"
-test "$(wc -l < "$work/install.sh")" = 2
-sh -e "$work/install.sh" >/dev/null 2>&1
+# The prompt and the quick start give the same line, and it names this version.
+install="bun add --global github:get-vampiric/blood-bun#v$version"
+test "$(grep -cF "$install" README.md)" = 2
+bun add --global "git+file://$work/src#v$version" >/dev/null 2>&1
 test "$(blood-bun --version)" = "$version"
 blood-bun guide | grep -q 'blood-bun generate --json'
 

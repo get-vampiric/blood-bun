@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Adds npm packages to a Blood project and writes typed Blood functions for npm/index.ts.
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { Problem, generate } from './generate.mjs'
 
@@ -35,7 +35,12 @@ export function slug(title: string): string {
 const read = (path) => readFileSync(path, 'utf8')
 const done = []
 const todo = []
+const skipped = []
 let functions = []
+
+function parse(path) {
+  try { return JSON.parse(read(path)) } catch (error) { throw new Problem(`${path} is not valid JSON: ${error.message}`) }
+}
 
 // Comments may mention anything, so look at the code alone.
 const code = (path) => (existsSync(path) ? read(path).replace(/^\s*\/\/.*$/gm, '') : '')
@@ -72,7 +77,7 @@ function findApp(root, asked) {
     return app
   }
   const manifest = join(root, 'npm/package.json')
-  const saved = existsSync(manifest) && JSON.parse(read(manifest)).blood?.app
+  const saved = existsSync(manifest) && parse(manifest).blood?.app
   if (saved) return saved
   if (!existsSync(join(root, 'workspace.blood'))) return '.'
   const members = /members:\s*\[([^\]]*)\]/.exec(code(join(root, 'workspace.blood')))?.[1] ?? ''
@@ -95,11 +100,20 @@ function run(command, args, cwd) {
   if (result.status !== 0) throw new Problem(`${command} ${args.join(' ')} failed:\n${(result.stderr || result.stdout || String(result.error)).trim()}`)
 }
 
-/** Adds the Blood package. A project that keeps its packages in packages/ gets a copy there. */
+/** The blood-bun version that a project imports, or undefined if it does not say. */
+function imported(root, app) {
+  const copy = join(root, 'packages/bun/package.blood')
+  if (existsSync(copy)) return /version:\s*"([^"]+)"/.exec(code(copy))?.[1]
+  return /name:\s*"bun"[^{}]*\{[^{}]*tag:\s*"v([^"]+)"/.exec(code(join(root, app, 'package.blood')))?.[1]
+}
+
+/** Adds the Blood package, or moves it to this version. A project that keeps its packages in packages/ gets a copy there. */
 function addDependency(root, app) {
   const manifest = join(app, 'package.blood')
   const text = read(join(root, manifest))
-  if (code(join(root, manifest)).includes('name: "bun"')) return
+  const has = code(join(root, manifest)).includes('name: "bun"')
+  const now = imported(root, app)
+  if (has && (!now || now === version)) return
   const caps = `caps: [${CAPS.map((cap) => `.${cap}`).join(', ')}]`
   if (!existsSync(join(root, 'packages/live/package.blood'))) {
     run('blood', ['pkg', 'add', source, '--tag', `v${version}`, '--name', 'bun', ...CAPS.flatMap((cap) => ['--caps', cap])], join(root, app))
@@ -114,6 +128,7 @@ function addDependency(root, app) {
   if (!code(join(root, 'workspace.blood')).includes('"packages/bun"')) {
     write(root, 'workspace.blood', workspace.replace(/members:\s*\[/, (open) => `${open}"packages/bun", `))
   }
+  if (has) return
   const dep = `Dep { name: "bun", ${caps} }`
   const added = text.replace(/\bdeps:\s*\[/, (open) => `${open}${dep}, `)
   if (added === text) todo.push(`In ${manifest}, add deps: [${dep}]`)
@@ -125,7 +140,7 @@ function addLayers(root, app, vampiric) {
   const layers = vampiric ? 'live.Background, npm.Vampiric, bun.Live' : 'bun.Direct, bun.Live'
   const files = readdirSync(join(root, app)).filter((name) => name.endsWith('.blood') && !name.endsWith('_tests.blood') && name !== 'npm.blood')
   if (files.some((name) => code(join(root, app, name)).includes('bun.Live'))) return
-  const list = /provide \{ (std\.sys\.Host(?:, std\.[\w.]+)*)(, [^{}\n]+)? \} \{/g
+  const list = /provide\s*\{\s*(std\.sys\.Host(?:\s*,\s*std\.[\w.]+)*)(\s*,[^{}]*?)?\s*\}\s*\{/g
   const found = files.flatMap((name) => [...read(join(root, app, name)).matchAll(list)].map((match) => ({ name, match })))
   if (found.length !== 1) {
     todo.push(`Where main provides std.sys.Host, add ${layers} after the std layers`)
@@ -133,13 +148,20 @@ function addLayers(root, app, vampiric) {
   }
   const [{ name, match }] = found
   const text = read(join(root, app, name))
-  const next = `provide { ${match[1]}, ${layers}${match[2] ?? ''} } {`
+  const rest = (match[2] ?? '').replace(/^[\s,]+|[\s,]+$/g, '')
+  const all = [...match[1].split(','), ...layers.split(','), ...rest ? [rest] : []].map((layer) => layer.trim())
+  // Keeps one layer to a line where the program had that.
+  const indent = /\n([ \t]*)std\.sys\.Host/.exec(match[0])?.[1]
+  const next = indent === undefined ? `provide { ${all.join(', ')} } {`
+    : `provide {\n${all.map((layer) => `${indent}${layer},`).join('\n')}\n${indent.replace(/ {4}$|\t$/, '')}} {`
   write(root, join(app, name), text.slice(0, match.index) + next + text.slice(match.index + match[0].length))
 }
 
 function writeFunctions(root, app, check) {
   const folder = join(root, 'npm')
   if (!existsSync(join(folder, 'index.ts'))) throw new Problem('There is no npm/index.ts yet. Run blood-bun add first.')
+  const now = imported(root, app)
+  if (now && now !== version) throw new Problem(`This project uses blood-bun ${now} and this command is ${version}. Run blood-bun add to move the project to ${version}.`)
   const from = process.cwd()
   process.chdir(root)
   let text
@@ -150,30 +172,54 @@ function writeFunctions(root, app, check) {
   if (!existsSync(join(root, out)) || read(join(root, out)) !== text) throw new Problem(`${out} is out of date. Run blood-bun generate.`)
 }
 
-function add(root, app, packages) {
-  if (!existsSync(join(root, 'npm/index.ts'))) {
-    write(root, 'npm/index.ts', index)
-    mkdirSync(join(root, 'npm'), { recursive: true })
+/** Packages whose install script did not run. Most work anyway, and the caller should know if one does not. */
+function unrun(root) {
+  const folder = join(root, 'npm/node_modules')
+  if (!existsSync(folder)) return []
+  const names = readdirSync(folder).filter((name) => !name.startsWith('.'))
+    .flatMap((name) => (name.startsWith('@') ? readdirSync(join(folder, name)).map((child) => `${name}/${child}`) : [name]))
+  return names.filter((name) => {
+    const path = join(folder, name, 'package.json')
+    if (!existsSync(path)) return false
+    const { scripts } = parse(path)
+    return ['preinstall', 'install', 'postinstall'].some((script) => scripts?.[script])
+  })
+}
+
+/** Installs packages. A failure, such as a misspelt name, leaves the project as it was. */
+function install(root, app, packages) {
+  const fresh = !existsSync(join(root, 'npm'))
+  if (!existsSync(join(root, 'npm/package.json'))) {
+    write(root, 'npm/package.json', JSON.stringify({ name: 'npm', private: true, type: 'module', blood: { app } }, null, 2) + '\n')
   }
+  try {
+    // Install scripts run someone else's code on this computer, so they stay off.
+    run('bun', packages.length ? ['add', '--exact', '--ignore-scripts', ...packages] : ['install', '--ignore-scripts'], join(root, 'npm'))
+  } catch (error) {
+    if (fresh) rmSync(join(root, 'npm'), { recursive: true })
+    throw error
+  }
+  for (const name of packages) done.push(`installed ${name}`)
+  skipped.push(...unrun(root))
+}
+
+function add(root, app, packages) {
+  install(root, app, packages)
+  if (!existsSync(join(root, 'npm/index.ts'))) write(root, 'npm/index.ts', index)
   if (!existsSync(join(root, 'npm/types.ts'))) {
     copyFileSync(join(home, 'js/types.ts'), join(root, 'npm/types.ts'))
     done.push('created npm/types.ts')
-  }
-  if (!existsSync(join(root, 'npm/package.json'))) {
-    write(root, 'npm/package.json', JSON.stringify({ name: 'npm', private: true, type: 'module', blood: { app } }, null, 2) + '\n')
   }
   const ignore = existsSync(join(root, '.gitignore')) ? read(join(root, '.gitignore')) : ''
   if (!/^(\/?npm\/)?node_modules\/?$/m.test(ignore)) {
     write(root, '.gitignore', `${ignore}${ignore && !ignore.endsWith('\n') ? '\n' : ''}npm/node_modules/\n`)
   }
-  // Install scripts run someone else's code on this computer, so they stay off.
-  if (packages.length) run('bun', ['add', '--exact', '--ignore-scripts', ...packages], join(root, 'npm'))
-  else run('bun', ['install', '--ignore-scripts'], join(root, 'npm'))
-  for (const name of packages) done.push(`installed ${name}`)
   addDependency(root, app)
   addLayers(root, app, usesVampiric(root, app))
   writeFunctions(root, app, false)
 }
+
+const changes = () => done.map((line) => { const [, action, name] = /^(\w+) (.*)$/.exec(line); return { action, name } })
 
 function main([command, ...rest], json) {
   if (command === 'help' || command === '--help' || command === '-h') return console.log(usage)
@@ -194,8 +240,7 @@ function main([command, ...rest], json) {
   if (command === 'add') add(root, app, packages)
   else writeFunctions(root, app, check)
   if (json) {
-    const changes = done.map((line) => { const [, action, name] = /^(\w+) (.*)$/.exec(line); return { action, name } })
-    return console.log(JSON.stringify({ ok: true, changes, todo, functions }, null, 2))
+    return console.log(JSON.stringify({ ok: true, changes: changes(), todo, functions, ...skipped.length ? { scripts_not_run: skipped } : {} }, null, 2))
   }
   const paint = (code, text) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text)
   for (const line of done) {
@@ -203,6 +248,7 @@ function main([command, ...rest], json) {
     console.log(`${paint(verb === 'changed' ? 33 : 32, verb)} ${rest}`)
   }
   if (!done.length) console.log('Nothing to change.')
+  if (skipped.length) console.log(`\nInstall scripts did not run for: ${skipped.join(', ')}. Most packages work without them.`)
   if (todo.length) console.log(`\n${paint(1, 'Left for you:')}\n- ${todo.join('\n- ')}`)
   else if (command === 'add' && done.includes('created npm/index.ts')) console.log(`\nNext: write a function in ${paint(1, 'npm/index.ts')}, then run ${paint(1, 'blood-bun generate')}.`)
 }
@@ -210,10 +256,11 @@ function main([command, ...rest], json) {
 const words = process.argv.slice(2)
 const json = words.includes('--json')
 try {
+  if (!globalThis.Bun?.semver.satisfies(Bun.version, '>=1.4.0')) throw new Problem(`blood-bun needs Bun 1.4 or later${globalThis.Bun ? `, and this is ${Bun.version}. Run bun upgrade.` : '. Run it with Bun.'}`)
   main(words.filter((word) => word !== '--json'), json)
 } catch (error) {
-  if (!(error instanceof Problem)) throw error
-  if (json) console.log(JSON.stringify({ ok: false, error: error.message }, null, 2))
+  if (!(error instanceof Problem) && !json) throw error
+  if (json) console.log(JSON.stringify({ ok: false, error: error instanceof Problem ? error.message : `blood-bun itself failed: ${error.stack}`, ...done.length ? { changes: changes() } : {} }, null, 2))
   else console.error(error.message)
   process.exit(1)
 }

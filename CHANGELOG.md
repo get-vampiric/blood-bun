@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0
+
+To move a project, install this version and run `blood-bun add`.
+
+- **One line installs it.** `bun add --global github:get-vampiric/blood-bun#v0.3.0`.
+- **Generated code always compiles.** Names such as `Option`, `bun`, `each` and `region` no longer clash with Blood's own.
+- **Errors say more.** The HTTP status is read from packages that call it `status`, from axios and from AWS. A failed request includes its cause. A program that can't load `npm/index.ts` says why.
+- **A finished call is never reported as a failure of the package.** An answer that can't be sent is now `BadReply`.
+- **Whole numbers are checked** on the way back. One that JavaScript had rounded used to arrive wrong without an error.
+- **JSON from a user can't pass for a file** in a function that takes `unknown`.
+- `signal()` stops work that Blood no longer waits for. `onExit()` lets a package finish when the program ends.
+- A stream that fails always closes its source.
+- The private folder goes even when the program is killed.
+- `BLOOD_BUN_ENTRY` sets where `npm/index.ts` is.
+- `add` upgrades a project, understands a `main` with one layer to a line, lists packages whose install script was skipped, and leaves nothing behind when a package can't be installed.
+- `--json` covers every error.
+- [Deploying](docs/deploying.md) has a Dockerfile and the limits.
+
 ## 0.2.0
 
 - `blood-bun guide` prints instructions for an agent that match the installed version. They are also a skill in `skills/blood-bun`.

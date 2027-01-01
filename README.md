@@ -16,9 +16,7 @@ Change `stripe` to the package you want, and paste this in your Blood project.
 ```text
 Use the npm package `stripe` from this Blood project, through blood-bun.
 
-1. If `blood-bun --version` fails, install it:
-   git clone --depth 1 -b v0.2.0 https://github.com/get-vampiric/blood-bun /tmp/blood-bun
-   bun add --global "git+file:///tmp/blood-bun#v0.2.0"
+1. Install it: bun add --global github:get-vampiric/blood-bun#v0.3.0
 2. Run `blood-bun guide` and follow it.
 3. Run the program and show me the real result.
 ```
@@ -48,14 +46,16 @@ let payment = npm.charge(1250, "pm_card_visa", key)?
 - **Fast.** An empty call takes 0.1 ms there and back. One [Bun](https://bun.sh) process stays running, so nothing starts up on each call.
 - **Typed.** Records, lists, files and streams become Blood types. A type that can't cross is an error with the file, the line and a fix.
 - **Only when used.** Bun starts on the first call and stops with your program.
+- **Honest errors.** You get the package's message, code and HTTP status, and whether the call may have gone through.
 
 Use it when a good package exists and Blood has none.
 
 ## Quick start by hand
 
-**1.** Install the command with the two lines in step 1 above, then add a package to your Blood project.
+**1.** Install the command, then add a package to your Blood project.
 
 ```sh
+bun add --global github:get-vampiric/blood-bun#v0.3.0
 blood-bun add marked
 ```
 
@@ -109,6 +109,7 @@ Bun itself uses 54 MB of memory, and about 180 MB with all eight of the ticket s
 ## Documentation
 
 - [Guide](skills/blood-bun/SKILL.md) covers commands, types, streaming and errors. It is the text that `blood-bun guide` prints, and agents can load it as a skill.
+- [Deploying](docs/deploying.md) has a Dockerfile and the limits.
 - [In a vampiric app](docs/vampiric.md) needs a vampiric version that is not released yet.
 - [How it works](docs/how-it-works.md) covers the process, security and limits.
 - [Changelog](CHANGELOG.md) and [working on blood-bun](AGENTS.md).

@@ -8,9 +8,13 @@ const OWN_TYPES = join(createRequire(import.meta.url).resolve('@types/node/packa
 const DEFAULT_TIMEOUT_MS = 30_000
 const UNITS = { ms: 1, s: 1000, m: 60_000 }
 // Words that Blood reserves. A raw identifier keeps the JavaScript name usable.
-const RESERVED = new Set(`as break catch const continue defer derive else enum fails false fn for fork fuzz global if impl in
-  is layer let linear loop match move mut namespace needs priv provide pub return scope self service shareable struct test
+const RESERVED = new Set(`as break catch const continue defer derive else ensures enum fails false fn for fork fuzz global if impl in
+  is layer let linear loop match move mut namespace needs priv provide pub recur region requires return scope self service shareable struct test
   trait true try type unsafe use view where while`.split(/\s+/))
+
+// Names that the generated code itself uses. Taking one over would stop it from compiling.
+const USED_VALUES = ['bun', 'std', 'live', 'npm']
+const USED_TYPES = ['Vec', 'Option', 'Result', 'Map', 'Set', 'Box', 'String', 'Self', 'Vampiric']
 
 const words = (name) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
   .split(/[^A-Za-z0-9]+/).filter(Boolean)
@@ -56,7 +60,7 @@ export function generate(folder, { vampiric = false } = {}) {
   }
 
   const structs = new Map()
-  const taken = new Map()
+  const taken = new Map(USED_TYPES.map((name) => [name, undefined]))
   const open = new Set()
   const flag = (type, flags) => (type.flags & flags) !== 0
   const external = (node) => program.isSourceFileFromExternalLibrary(node.getSourceFile())
@@ -139,26 +143,48 @@ export function generate(folder, { vampiric = false } = {}) {
   }
 
   // Lists the declared fields, so the worker can drop everything else. A library object often carries more than
-  // its TypeScript type admits, including secrets. Scalars need no filter and become 0.
-  function shape(type, where) {
-    if (type.isUnion()) return type.types.map((t) => shape(t, where)).find(Boolean) ?? 0
+  // its TypeScript type admits, including secrets. `leaf` marks the scalars that need care. Others become 0.
+  function shape(type, where, leaf) {
+    const mark = leaf(type)
+    if (mark) return mark
+    if (type.isUnion()) return type.types.map((t) => shape(t, where, leaf)).find(Boolean) ?? 0
     if (checker.isTupleType(type)) {
-      const parts = checker.getTypeArguments(type).map((part) => shape(part, where))
+      const parts = checker.getTypeArguments(type).map((part) => shape(part, where, leaf))
       return parts.some(Boolean) ? { '()': parts } : 0
     }
     if (checker.isArrayType(type)) {
-      const item = shape(checker.getTypeArguments(type)[0], where)
+      const item = shape(checker.getTypeArguments(type)[0], where, leaf)
       return item ? [item] : 0
     }
     const struct = structs.has(type)
     const map = struct ? undefined : !flag(type, ts.TypeFlags.Object) ? undefined : checker.getIndexTypeOfType(type, ts.IndexKind.String)
     if (map) {
-      const value = shape(map, where)
+      const value = shape(map, where, leaf)
       return value ? { '*': value } : 0
     }
     if (!struct) return 0
     return Object.fromEntries(checker.getPropertiesOfType(type)
-      .map((p) => [p.name, shape(checker.getTypeOfSymbolAtLocation(p, where), where)]))
+      .map((p) => [p.name, shape(checker.getTypeOfSymbolAtLocation(p, where), where, leaf)]))
+  }
+  const whole = (type) => type.isIntersection() && type.types.some((t) => flag(t, ts.TypeFlags.Number)) && type.getProperty('__int') ? 'i' : 0
+  const file = (type) => ['Uint8Array', 'Buffer'].includes(type.symbol?.name) && standard(declared(type)) ? 'b' : 0
+  // Drops the branches of a shape that mark nothing.
+  function prune(shape) {
+    if (!shape || typeof shape === 'string') return shape
+    if (Array.isArray(shape)) return prune(shape[0]) ? [prune(shape[0])] : 0
+    if (shape['()']) return shape['()'].some(prune) ? { '()': shape['()'].map(prune) } : 0
+    const kept = Object.entries(shape).map(([name, part]) => [name, prune(part)]).filter(([, part]) => part)
+    return kept.length ? Object.fromEntries(kept) : 0
+  }
+
+  // Whether a caller can choose the keys, which may then look like one of the bridge's own markers.
+  function loose(type, where) {
+    if (flag(type, ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return true
+    if (type.isUnion()) return type.types.some((t) => loose(t, where))
+    if (checker.isTupleType(type) || checker.isArrayType(type)) return checker.getTypeArguments(type).some((t) => loose(t, where))
+    if (structs.has(type)) return checker.getPropertiesOfType(type).some((p) => loose(checker.getTypeOfSymbolAtLocation(p, where), where))
+    const map = flag(type, ts.TypeFlags.Object) && checker.getIndexTypeOfType(type, ts.IndexKind.String)
+    return Boolean(map && !flag(map, ts.TypeFlags.StringLike) && !file(type))
   }
 
   function doc(symbol, indent) {
@@ -176,7 +202,7 @@ export function generate(folder, { vampiric = false } = {}) {
 
   function call(symbol, type, where) {
     const signatures = type.getCallSignatures()
-    if (!signatures.length) throw new Problem(`${at(where)} ${symbol.name} is not a function. Export a function that returns what you need.`)
+    if (!signatures.length) throw new Problem(`${at(where)} ${symbol.name} is not a function. Remove \`export\`, or export a function that returns it.`)
     const [signature] = signatures
     if (signatures.length > 1 || signature.typeParameters?.length) {
       throw new Problem(`${at(where)} ${symbol.name} has overloads or type parameters. Export one plain signature.`)
@@ -184,24 +210,36 @@ export function generate(folder, { vampiric = false } = {}) {
     const title = pascal(symbol.name)
     const params = []
     let args = 'bun.args()'
+    const result = checker.getAwaitedType(signature.getReturnType()) ?? signature.getReturnType()
+    const stream = iterator(result)
+    const names = new Set(stream ? [...USED_VALUES, 'each'] : USED_VALUES)
+    const files = []
+    let free = false
     signature.parameters.forEach((parameter, i) => {
       const node = parameter.valueDeclaration
       if (node.dotDotDotToken) throw new Problem(`${at(node)} ${symbol.name} takes any number of arguments. Use a list.`)
       const plain = ts.isIdentifier(node.name)
-      const name = plain ? snake(parameter.name) : i ? `input${i + 1}` : 'input'
+      const base = plain ? snake(parameter.name) : i ? `input${i + 1}` : 'input'
+      let name = base
+      for (let n = 2; names.has(name); n++) name = `${base}_${n}`
+      names.add(name)
+      const type = checker.getTypeOfSymbolAtLocation(parameter, node)
       const optional = checker.isOptionalParameter(node)
-      const text = blood(checker.getTypeOfSymbolAtLocation(parameter, node), title + (plain ? pascal(name) : 'Input'), node)
+      // `undefined` picks a JavaScript default, and null does not.
+      const missing = optional || type.isUnion() && type.types.some((t) => flag(t, ts.TypeFlags.Undefined))
+      const text = blood(type, title + (plain ? pascal(base) : 'Input'), node)
       params.push(`${ident(name)}: ${optional && !text.startsWith('Option<') ? `Option<${text}>` : text}${optional ? ' = .None' : ''}`)
-      args += optional ? `.maybe(${ident(name)})` : `.add(${ident(name)})`
+      args += missing ? `.maybe(${ident(name)})` : `.add(${ident(name)})`
+      files.push(prune(shape(type, node, file)))
+      free ||= loose(type, node)
     })
-    const result = checker.getAwaitedType(signature.getReturnType()) ?? signature.getReturnType()
+    if (free) args += `.files(${quote(JSON.stringify(files))})`
     const head = `${doc(symbol, '')}pub fn ${ident(snake(symbol.name))}(`
     const tail = ' needs { bun.Packages } fails { bun.Error } {\n    '
     const run = (type) => {
-      const fields = type && shape(type, where)
-      return `(${quote(symbol.name)}, ${args}${fields ? `.keep(${quote(JSON.stringify(fields))})` : ''}, ${timeout(symbol, where)}`
+      const fields = type ? shape(type, where, whole) : 'null'
+      return `(${quote(symbol.name)}, ${args}${fields ? `.keep(${quote(type ? JSON.stringify(fields) : fields)})` : ''}, ${timeout(symbol, where)}`
     }
-    const stream = iterator(result)
     if (stream) {
       const type = streamed(stream, where)
       const item = blood(type, `${title}Item`, where)
