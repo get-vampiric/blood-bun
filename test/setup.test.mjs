@@ -102,7 +102,9 @@ test('a main it does not recognise is left alone, and the missing step is printe
 test('problems say what to do', () => {
   const empty = project({ 'x.txt': '' })
   assert.match(tool(empty, 'add').err, /inside a Blood project/)
-  assert.match(tool(empty).err, /^Usage/)
+  const bare = tool(empty)
+  assert.equal(bare.code, 1)
+  assert.match(bare.err, /Usage, from a Blood project/)
   const two = project({ 'workspace.blood': 'Workspace { members: ["a", "b"] }', 'a/package.blood': manifest, 'b/package.blood': manifest })
   assert.match(tool(two, 'add').err, /--app: a, b/)
   const root = project({ 'package.blood': manifest, 'main.blood': main })
@@ -111,4 +113,39 @@ test('problems say what to do', () => {
   const refused = tool(root, 'generate')
   assert.equal(refused.code, 1)
   assert.match(refused.err, /npm\/index\.ts:1:\d+ Date has no JSON form/)
+})
+
+test('help and the version work anywhere', () => {
+  const empty = project({ 'x.txt': '' })
+  const help = tool(empty, '--help')
+  assert.equal(help.code, 0)
+  assert.match(help.out, /Usage, from a Blood project/)
+  assert.equal(tool(empty, '--version').out.trim(), version)
+})
+
+test('a folder with its own npm/ keeps using it inside a larger workspace', () => {
+  const index = (name) => `export function ${name}(): string { return '' }\n`
+  const root = project({
+    'workspace.blood': 'Workspace { members: ["a", "b"] }',
+    'npm/index.ts': index('outer'), 'npm/package.json': '{}',
+    'a/package.blood': manifest, 'a/main.blood': main, 'a/npm/index.ts': index('inner'), 'a/npm/package.json': '{}',
+    'b/package.blood': manifest,
+  })
+  const result = tool(join(root, 'a'), 'generate')
+  assert.equal(result.code, 0, result.err)
+  assert.match(readFileSync(join(root, 'a/npm.blood'), 'utf8'), /pub fn inner\(/)
+})
+
+test('an agent gets its guide, its results and its errors in a form it can use', () => {
+  const root = project({ 'package.blood': manifest, 'main.blood': main })
+  assert.match(tool(root, 'guide').out, /^# blood-bun\n/)
+  const added = JSON.parse(tool(root, 'add', '--json').out)
+  assert.equal(added.ok, true)
+  assert.deepEqual(added.todo, [])
+  assert.ok(added.changes.some(({ action, name }) => action === 'created' && name === 'npm/index.ts'))
+  assert.deepEqual(added.functions, ['npm.slug(title: str) -> str needs { bun.Packages } fails { bun.Error }'])
+  writeFileSync(join(root, 'npm/index.ts'), 'export const when = () => new Date()\n')
+  const refused = tool(root, 'generate', '--json')
+  assert.equal(refused.code, 1)
+  assert.match(JSON.parse(refused.out).error, /npm\/index\.ts:1:\d+ Date has no JSON form/)
 })

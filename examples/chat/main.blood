@@ -1,0 +1,23 @@
+/// Prints a language model's answer as it is written, with Vercel's AI SDK.
+/// Usage: chat "What happens if Bun crashes?"
+namespace chat
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, bun.Direct, bun.Live } {
+        let args = std.os.args()
+        let question = args.get_cloned(0) ?? "What happens if Bun crashes?"
+        try {
+            npm.answer(question) { word =>
+                std.sys.Stdio.write_out(word) catch { _ => () }
+                true
+            }?
+            std.sys.Stdio.write_out("\n") catch { _ => () }
+            0
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("$e")
+                1
+            }
+        }
+    }
+}

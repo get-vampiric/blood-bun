@@ -15,10 +15,10 @@ WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 
-# docker build --target notes .
-FROM packages AS notes
+# docker build --target examples .
+FROM packages AS examples
 COPY . .
-RUN sh test/notes.sh
+RUN sh test/examples.sh
 
 FROM packages AS check
 COPY . .

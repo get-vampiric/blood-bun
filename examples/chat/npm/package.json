@@ -1,0 +1,11 @@
+{
+  "name": "npm",
+  "private": true,
+  "type": "module",
+  "blood": {
+    "app": "."
+  },
+  "dependencies": {
+    "ai": "7.1.23"
+  }
+}

@@ -12,13 +12,13 @@ const bytes = ({ base64 }) => Buffer.from(base64, 'base64')
 // Each result is opened again by a reader of its format.
 const proof = {
   pay: ({ payment }) => { assert.equal(payment.status, 'succeeded'); return `${payment.id} ${payment.status}` },
-  poster: async (file) => { const { format, width, height } = await sharp(bytes(file)).metadata(); assert.deepEqual([format, width], ['webp', 240]); return `${format} ${width} x ${height}` },
+  poster: async (file) => { const { format, width, height } = await sharp(bytes(file)).metadata(); assert.deepEqual([format, width], ['webp', 480]); return `${format} ${width} x ${height}` },
   ticket: async ({ text }) => { const { width } = await sharp(Buffer.from(text)).metadata(); assert.ok(width > 20); return 'an SVG that renders' },
   receipt: async (file) => { const doc = await PDFDocument.load(bytes(file)); assert.match(doc.getTitle(), /^Receipt pi_/); return `PDF "${doc.getTitle()}"` },
   sheet: async (file) => { const book = new ExcelJS.Workbook(); await book.xlsx.load(bytes(file)); const sheet = book.getWorksheet('Sales'); assert.match(sheet.lastRow.getCell(2).formula, /^SUM/); return `${sheet.rowCount} rows, total ${sheet.lastRow.getCell(2).formula}` },
-  describe: ({ text }) => { assert.match(text, /<strong>lamp<\/strong>/); assert.doesNotMatch(text, /script/); return 'HTML without the script' },
+  describe: ({ text }) => { assert.match(text, /<strong>nine<\/strong>/); assert.doesNotMatch(text, /script/); return 'HTML without the script' },
   check: ({ problems }) => { assert.equal(problems.length, 2); return problems.join('; ') },
-  email: ({ text }) => { assert.match(text, /^Subject: Your ticket for Moth Night/m); assert.match(text, /ticket\.svg/); return 'message with ticket.svg attached' },
+  email: ({ text }) => { assert.match(text, /^Subject: Your ticket for Opening Night/m); assert.match(text, /ticket\.svg/); return 'message with ticket.svg attached' },
 }
 
 const good = await open([], 4317)

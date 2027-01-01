@@ -1,199 +1,185 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>npm packages in a Blood app</title>
-<style>
-  :root {
-    color-scheme: light dark;
-    --paper: light-dark(#fff, #161718); --ink: light-dark(#191919, #efefef); --quiet: light-dark(#5f6368, #a2a5a9);
-    --line: light-dark(#e3e4e6, #303234); --code: light-dark(#f5f6f7, #1f2123);
-    --good: light-dark(#257de0, #338ced); --wrong: light-dark(#d9581a, #e76624);
-    --mono: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif }
-  main { max-width: 1120px; margin: 0 auto; padding: 56px 24px 96px }
-  h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 12px; text-wrap: balance }
-  h2 { font-size: 22px; letter-spacing: -.01em; margin: 64px 0 6px }
-  h3 { font-size: 16px; margin: 0 }
-  p { margin: 0; max-width: 68ch; text-wrap: pretty }
-  .quiet { color: var(--quiet) }
-  .small { font-size: 14px }
-  button { font: inherit; font-weight: 600; font-size: 14px; padding: 7px 14px; border-radius: 7px; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); cursor: pointer; white-space: nowrap }
-  button.plain { background: none; color: var(--ink); border-color: var(--line) }
-  button:hover { opacity: .85 } button:disabled { opacity: .45; cursor: default }
-  :focus-visible { outline: 2px solid var(--good); outline-offset: 2px }
-  pre { margin: 0; font: 12.5px/1.55 var(--mono); background: var(--code); border-radius: 7px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere }
-  .step { font-size: 12.5px; color: var(--quiet); margin: 12px 0 4px }
-  #libraries { margin-top: 20px }
-  .library { display: grid; grid-template-columns: 190px minmax(0, 1fr) 320px; gap: 28px; padding: 28px 0; border-top: 1px solid var(--line) }
-  .library .step:first-child { margin-top: 0 }
-  .times { margin: 14px 0 12px; font-size: 14px; font-variant-numeric: tabular-nums; display: grid; grid-template-columns: auto auto; justify-content: start; gap: 2px 12px }
-  .times dt { color: var(--quiet) } .times dd { margin: 0; text-align: right }
-  .output { min-height: 90px; font-size: 14px; overflow-wrap: anywhere }
-  .output img { display: block; border-radius: 4px } .output.svg img { width: 120px; image-rendering: pixelated; background: #fff }
-  .output iframe { width: 100%; height: 212px; border: 1px solid var(--line); border-radius: 7px; background: #fff }
-  .output pre { max-height: 190px; overflow: auto } .output table { border-collapse: collapse; font-variant-numeric: tabular-nums }
-  .output td { padding: 3px 16px 3px 0; border-bottom: 1px solid var(--line) } .output ul { margin: 0; padding-left: 18px }
-  .output .html { border-left: 2px solid var(--line); padding-left: 14px } .html h1 { font-size: 20px; margin: 0 0 6px } .html p { margin: 0 0 6px }
-  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 28px }
-  .panel header { display: flex; justify-content: space-between; align-items: start; gap: 16px; min-height: 52px }
-  .panel p { font-size: 14px }
-  .figure { font-size: 32px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; margin-top: 14px; font-variant-numeric: tabular-nums }
-  .figure + .quiet { margin-bottom: 8px }
-  svg.chart { display: block; width: 100%; height: 190px; overflow: visible; font: 12px system-ui, sans-serif }
-  .chart text { fill: var(--quiet) } .chart .grid { stroke: var(--line) } .chart .data { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
-  .chart .busy { fill: var(--quiet); opacity: .12 } .chart .cross { stroke: var(--quiet) }
-  #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--paper); font-size: 13px; padding: 5px 9px; border-radius: 6px; font-variant-numeric: tabular-nums }
-  #tip[hidden] { display: none }
-  .row { display: flex; gap: 32px; align-items: center; margin-top: 20px; flex-wrap: wrap }
-  .row b { font-variant-numeric: tabular-nums }
-  @media (max-width: 960px) { .library { grid-template-columns: 1fr; gap: 14px } .panels { grid-template-columns: 1fr } }
-</style>
-<main>
-  <h1>npm packages in a Blood app</h1>
-  <p>This page calls a compiled Blood server. When an operation needs an npm package, the server asks one Bun process that it started itself. Everything below is running now on this computer.</p>
+<title>blood-bun</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="bg-page font-sans text-text antialiased lg:h-screen lg:min-h-[760px]">
+<div class="mx-auto flex h-full max-w-[1480px] flex-col px-5 lg:px-8">
+  <header class="flex flex-wrap items-center gap-x-8 gap-y-3 py-5">
+    <h1 class="text-2xl font-semibold tracking-tight">blood-bun<i class="ml-0.5 inline-block size-1.5 -skew-x-[19deg] bg-flash"></i></h1>
+    <p class="text-mute">Eight npm packages, called by one compiled Blood server</p>
+    <dl class="flex gap-6 text-mute tabular-nums lg:ml-auto">
+      <div class="flex gap-2"><dt>Blood</dt><dd id="server" class="text-text">–</dd></div>
+      <div class="flex gap-2"><dt>Bun</dt><dd id="bun" class="text-text">–</dd></div>
+    </dl>
+  </header>
 
-  <h2>Eight packages</h2>
-  <p class="quiet">You write a TypeScript function. <code>blood-bun</code> writes the matching Blood function, and your app calls it. Each time is the middle of 11 runs.</p>
-  <div class="row"><button id="all">Run all again</button></div>
-  <div id="libraries"></div>
+  <main class="grid min-h-0 flex-1 gap-px overflow-hidden rounded-xl border border-line bg-line lg:grid-cols-[250px_minmax(0,1fr)_340px]">
+    <nav class="flex flex-col bg-page p-3" aria-label="Packages">
+      <ol id="packages" class="flex-1"></ol>
+      <button id="agent" class="mt-3 h-10 rounded-md border border-rim bg-garnet font-medium transition-colors hover:bg-claret">Copy for your agent</button>
+      <button id="all" class="mt-2 h-10 rounded-md border border-line font-medium transition-colors hover:bg-inset">Run all again</button>
+    </nav>
+    <div class="flex min-h-0 flex-col gap-6 overflow-auto bg-page p-6">
+      <section><h2 class="mb-2 text-sm text-mute">You write <code class="font-mono text-text">npm/index.ts</code></h2><pre id="typescript" class="font-mono text-[13px]/6 whitespace-pre-wrap"></pre></section>
+      <section class="border-t border-line pt-6"><h2 class="mb-2 text-sm text-mute">Blood calls it in <code class="font-mono text-text">app/operations.blood</code></h2><pre id="blood" class="font-mono text-[13px]/6 whitespace-pre-wrap"></pre></section>
+    </div>
+    <section class="flex min-h-64 flex-col overflow-auto bg-page p-6" aria-live="polite">
+      <div class="flex items-baseline justify-between gap-4"><h2 id="name" class="text-lg font-medium"></h2><span id="version" class="text-sm text-mute tabular-nums"></span></div>
+      <p class="mt-4 text-5xl font-medium tracking-tight tabular-nums" id="time">–</p>
+      <p class="mt-1 text-sm text-mute">Whole request, there and back</p>
+      <div id="output" class="mt-6 border-t border-line pt-6"></div>
+    </section>
+  </main>
 
-  <h2>A slow package holds up nobody</h2>
-  <p class="quiet">Someone else reads from each server 20 times a second. Start a payment that takes three seconds and watch how long those reads take. Both servers run the same shop.</p>
-  <div class="row"><button id="both">Make a 3 second payment on both</button></div>
-  <div class="panels">
-    <section class="panel" data-shop="good"><header><div><h3>blood-bun with vampiric</h3><p class="quiet">The call waits on another thread. Nothing in the operation’s code says so.</p></div></header>
-      <div class="figure">–</div><p class="quiet">slowest read shown</p><svg class="chart" role="img" aria-label="Time for each read with blood-bun"></svg></section>
-    <section class="panel" data-shop="wrong"><header><div><h3>The wrong way</h3><p class="quiet">The call waits on the thread that serves everyone. It is here only to compare.</p></div></header>
-      <div class="figure">–</div><p class="quiet">slowest read shown</p><svg class="chart" role="img" aria-label="Time for each read the wrong way"></svg></section>
-  </div>
-
-  <h2>Bun can crash</h2>
-  <p class="quiet">Bun starts on the first call that needs it. If it dies, the next call starts another and waits while it loads every package again.</p>
-  <div class="row"><button id="kill">Kill Bun</button><span>Bun is process <b id="pid">–</b> and uses <b id="bun">–</b>. The Blood server uses <b id="server">–</b>.</span></div>
-  <p id="killed" class="small" style="margin-top:12px" aria-live="polite"></p>
-</main>
-<div id="tip" hidden></div>
+  <section class="grid gap-x-8 gap-y-4 py-6 lg:grid-cols-[250px_minmax(0,1fr)]">
+    <div>
+      <h2 class="text-lg/6 font-medium">One payment takes 3 seconds</h2>
+      <p class="mt-1 text-sm text-mute">Each line is someone else getting an answer.</p>
+      <button id="slow" class="mt-4 h-10 rounded-md border border-line px-4 font-medium transition-colors hover:bg-inset">Start the payment</button>
+    </div>
+    <div class="grid content-start gap-3">
+      <div data-shop="good" class="grid grid-cols-[1fr_auto] items-center gap-x-5 gap-y-1 sm:grid-cols-[150px_minmax(0,1fr)_92px]"><h3 class="font-medium">In vampiric</h3><canvas class="order-last col-span-2 h-12 w-full sm:order-none sm:col-span-1" role="img" aria-label="Answers arriving in vampiric"></canvas><output class="text-right text-xl font-medium tabular-nums">–</output></div>
+      <div data-shop="wrong" class="grid grid-cols-[1fr_auto] items-center gap-x-5 gap-y-1 sm:grid-cols-[150px_minmax(0,1fr)_92px]"><h3 class="font-medium">Blocking the server</h3><canvas class="order-last col-span-2 h-12 w-full sm:order-none sm:col-span-1" role="img" aria-label="Answers arriving when a call blocks the server"></canvas><output class="text-right text-xl font-medium tabular-nums">–</output></div>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-mute"><button id="kill" class="text-text underline decoration-edge underline-offset-4 hover:decoration-text">Kill Bun</button><p id="killed" aria-live="polite">and watch the next call start another one.</p><p class="sm:ml-auto">Longest wait in 12 seconds</p></div>
+    </div>
+  </section>
+</div>
 <script type="module">
 const $ = (query, root = document) => root.querySelector(query)
-const make = (tag, props = {}, ...children) => { const el = Object.assign(document.createElement(tag), props); el.append(...children); return el }
-const ms = (n) => (n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en')) + ' ms'
-const post = async (path) => { const reply = await (await fetch(path, { method: 'POST' })).json(); if (reply.error) throw new Error(reply.error); return reply }
+const make = (tag, className = '', props = {}, ...children) => { const el = Object.assign(document.createElement(tag), { className }, props); el.append(...children); return el }
+const time = (n) => `${n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString('en')} ms`
+const size = (bytes) => `${(bytes / 1000).toFixed(1)} KB`
 const url = ({ base64 }, type) => URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type }))
-const size = (bytes) => bytes < 1e6 ? `${(bytes / 1000).toFixed(1)} KB` : `${(bytes / 1e6).toFixed(1)} MB`
+async function post(path) {
+  const reply = await (await fetch(path, { method: 'POST' })).json()
+  if (reply.error) throw new Error(reply.error)
+  return reply
+}
 
+const table = (rows) => make('dl', 'grid grid-cols-[auto_1fr] gap-x-6 gap-y-2', {}, ...rows.flatMap(([key, value]) => [make('dt', 'text-mute', { textContent: key }), make('dd', 'text-right tabular-nums', { textContent: value })]))
+const save = (href, name, bytes) => make('a', 'flex justify-between rounded-md border border-line px-4 py-3 transition-colors hover:bg-inset', { href, download: name }, make('span', 'font-medium', { textContent: name }), make('span', 'text-mute tabular-nums', { textContent: size(bytes) }))
+const note = (textContent) => make('p', 'mt-3 text-sm text-mute', { textContent })
 const shows = {
-  payment: ({ payment }) => [make('table', {}, ...Object.entries(payment).map(([k, v]) => make('tr', {}, make('td', { className: 'quiet', textContent: k }), make('td', { textContent: v }))))],
-  image: (file) => [make('img', { src: url(file, 'image/webp'), width: 120, alt: 'The poster for Moth Night' }), make('p', { className: 'quiet small', textContent: `${size(file.bytes)}, 240 pixels wide` })],
-  svg: ({ text }) => [make('img', { src: 'data:image/svg+xml,' + encodeURIComponent(text), alt: 'A QR code' })],
-  pdf: (file) => [make('iframe', { src: url(file, 'application/pdf') + '#toolbar=0&navpanes=0&view=FitH', title: 'The receipt' }), make('a', { href: url(file, 'application/pdf'), download: 'receipt.pdf', textContent: `Save receipt.pdf, ${size(file.bytes)}` })],
-  xlsx: (file) => [make('a', { href: url(file, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), download: 'sales.xlsx', textContent: `Save sales.xlsx, ${size(file.bytes)}` }), make('p', { className: 'quiet small', textContent: 'One row for each payment made so far, and a total that Excel works out.' })],
+  pay: ({ payment }) => [table(Object.entries(payment)), note('Stripe’s real package. Its server is a local stand-in.')],
+  poster: (file) => [make('img', 'w-full rounded-md', { src: url(file, 'image/webp'), alt: 'The shrunk picture' }), note(`${size(file.bytes)} of WebP from a 1600 pixel PNG`)],
+  ticket: ({ text }) => [make('img', 'size-40 rounded-md', { src: 'data:image/svg+xml,' + encodeURIComponent(text), alt: 'A QR code' })],
+  receipt: (file) => [save(url(file, 'application/pdf'), 'receipt.pdf', file.bytes), note('For the payment above.')],
+  sheet: (file) => [save(url(file, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), 'sales.xlsx', file.bytes), note('One row for each payment, and a total that Excel works out.')],
   // sanitize-html has already removed everything unsafe. That is what this shows.
-  html: ({ text }) => [make('div', { className: 'html', innerHTML: text })],
-  list: ({ problems }) => [make('ul', {}, ...problems.map((textContent) => make('li', { textContent })))],
-  text: ({ text }) => [make('pre', { textContent: text })],
+  describe: ({ text }) => [make('div', '[&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-medium [&_ul]:mt-2 [&_ul]:list-disc [&_ul]:pl-5', { innerHTML: text }), note('The text tried to run a script. It is gone.')],
+  check: ({ problems }) => [make('ul', 'grid gap-3', {}, ...problems.map((problem) => { const [field, ...rest] = problem.split(': '); return make('li', '', {}, make('span', 'block font-medium text-rose', { textContent: field }), rest.join(': ')) })), note('For the email “ada@” and 12 seats.')],
+  email: ({ text }) => [make('pre', 'font-mono text-xs/5 whitespace-pre-wrap [overflow-wrap:anywhere]', { textContent: text.split(/\r?\n/).filter((line) => /^(From|To|Subject|Date|Content-Type: multipart)/.test(line)).join('\n') }), note('Built with the QR code attached. Nothing is sent.')],
 }
 
-const libraries = await (await fetch('/libraries')).json()
-const runs = libraries.map((library) => {
-  const times = make('dl', { className: 'times' })
-  const output = make('div', { className: `output ${library.show}`, textContent: 'Running' })
-  $('#libraries').append(make('article', { className: 'library' },
-    make('div', {}, make('h3', { textContent: library.task }), make('p', { className: 'quiet small', textContent: `${library.name} ${library.version}${library.also ? ` with ${library.also}` : ''}` }), times,
-      ...(library.note ? [make('p', { className: 'quiet small', textContent: library.note })] : [])),
-    make('div', {}, make('div', { className: 'step', textContent: 'You write, in npm/index.ts' }), make('pre', { textContent: library.typescript }),
-      make('div', { className: 'step', textContent: 'Blood calls, in app/operations.blood' }), make('pre', { textContent: library.blood })),
-    output))
-  return async () => {
-    try {
-      const { result, alone, through } = await post(`/run/${library.op}`)
-      output.replaceChildren(...shows[library.show](result))
-      times.replaceChildren(make('dt', { textContent: 'Bun alone' }), make('dd', { textContent: ms(alone) }),
-        make('dt', { textContent: 'Whole request' }), make('dd', { textContent: ms(through) }))
-    } catch (error) { output.textContent = `Failed: ${error.message}` }
+function paint(el, source) {
+  const parts = /(\/\/.*)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|\b(export|async|await|function|return|const|new|for|of|fn|let|mut|needs|fails|fail|catch)\b|(npm\.\w+)/g
+  const styles = ['text-mute', 'text-silk', 'text-mute', 'text-rose']
+  el.replaceChildren()
+  let last = 0
+  for (const match of source.matchAll(parts)) {
+    el.append(source.slice(last, match.index), make('span', styles[match.slice(1).findIndex(Boolean)], { textContent: match[0] }))
+    last = match.index + match[0].length
   }
-})
-const button = (query, work) => {
-  const el = $(query)
-  el.onclick = async () => { el.disabled = true; try { await work() } finally { el.disabled = false } }
-  return el
+  el.append(source.slice(last))
 }
-const runAll = async () => { for (const run of runs) await run() }
+
+const rows = (await (await fetch('/libraries')).json()).map((library) => {
+  const took = make('span', 'text-mute tabular-nums', { textContent: '–' })
+  const button = make('button', 'flex h-11 w-full items-center justify-between rounded-md px-3 text-left hover:bg-panel aria-[current=true]:bg-inset', { type: 'button' }, make('span', 'font-medium', { textContent: library.name }), took)
+  const row = { ...library, button, took }
+  button.onclick = () => run(row)
+  $('#packages').append(make('li', '', {}, button))
+  return row
+})
+
+let latest
+async function run(row) {
+  latest = row
+  for (const { button } of rows) button.setAttribute('aria-current', button === row.button)
+  let took = '–', output
+  try {
+    const { value, ms } = await post(`/run/${row.op}`)
+    row.took.textContent = took = time(ms)
+    output = shows[row.op](value)
+  } catch (error) { output = [note(`Failed: ${error.message}`)] }
+  if (latest !== row) return
+  $('#name').textContent = row.calls
+  $('#version').textContent = `${row.name} ${row.version}`
+  paint($('#typescript'), row.typescript)
+  paint($('#blood'), row.blood)
+  $('#time').textContent = took
+  $('#output').replaceChildren(...output)
+}
 
 const WINDOW = 12_000
-const TOP = 3200
-const reads = { good: [], wrong: [] }
-const busy = { good: [], wrong: [] }
-const svg = (tag, attrs) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el }
-const latest = () => Math.max(reads.good.at(-1)?.at ?? 0, reads.wrong.at(-1)?.at ?? 0)
-const panels = Object.fromEntries([...document.querySelectorAll('.panel')].map((el) => [el.dataset.shop, el]))
-let pointer
-
+const lanes = Object.fromEntries([...document.querySelectorAll('[data-shop]')].map((el) => [el.dataset.shop, { el, answers: [], busy: [] }]))
+let clock, seen = 0
+const now = () => clock === undefined ? 0 : seen + performance.now() - clock
 function draw() {
-  const now = latest()
-  for (const [shop, panel] of Object.entries(panels)) {
-    const chart = $('.chart', panel)
-    const [width, height, left, bottom] = [chart.clientWidth, 190, 44, 22]
-    const x = (at) => left + (at - now + WINDOW) / WINDOW * (width - left)
-    const y = (value) => height - bottom - Math.min(value, TOP) / TOP * (height - bottom - 10)
-    const shown = reads[shop].filter(({ at }) => at >= now - WINDOW)
-    chart.replaceChildren()
-    for (const { from, to } of busy[shop]) {
-      const [a, b] = [Math.max(left, x(from)), x(to ?? now)]
-      if (b > left) chart.append(svg('rect', { class: 'busy', x: a, y: 10, width: Math.max(0, b - a), height: height - bottom - 10 }))
-      if (b - a > 92) { const label = svg('text', { x: b - 6, y: 38, 'text-anchor': 'end' }); label.textContent = 'paying'; chart.append(label) }
+  const at = now()
+  for (const [shop, { el, answers, busy }] of Object.entries(lanes)) {
+    const canvas = $('canvas', el)
+    const { clientWidth: width, clientHeight: height } = canvas
+    if (canvas.width !== Math.round(width * devicePixelRatio)) { canvas.width = Math.round(width * devicePixelRatio); canvas.height = Math.round(height * devicePixelRatio) }
+    const pen = canvas.getContext('2d')
+    pen.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0)
+    pen.clearRect(0, 0, width, height)
+    const x = (t) => (t - at + WINDOW) / WINDOW * width
+    pen.fillStyle = '#151216'
+    pen.fillRect(0, 0, width, height)
+    for (const { from, to } of busy) {
+      const [a, b] = [Math.max(0, x(from)), Math.min(width, x(to ?? at))]
+      if (b <= a) continue
+      pen.fillStyle = shop === 'good' ? '#39343d' : '#ae0733'
+      pen.fillRect(a, 0, b - a, height)
+      if (shop === 'wrong' && b - a > 110) { pen.fillStyle = '#f9f6f3'; pen.font = '500 14px Outfit'; pen.fillText('Nobody served', a + 12, height / 2 + 5) }
     }
-    for (const value of [0, 1000, 2000, 3000]) {
-      chart.append(svg('line', { class: 'grid', x1: left, x2: width, y1: y(value), y2: y(value) }))
-      const label = svg('text', { x: left - 8, y: y(value) + 4, 'text-anchor': 'end' }); label.textContent = value ? `${value / 1000} s` : '0'; chart.append(label)
-    }
-    for (const [back, anchor] of [[10_000, 'middle'], [5000, 'middle'], [0, 'end']]) {
-      const label = svg('text', { x: x(now - back), y: height - 4, 'text-anchor': anchor }); label.textContent = back ? `${back / 1000} s ago` : 'now'; chart.append(label)
-    }
-    chart.append(svg('path', { class: 'data', style: `stroke: var(--${shop})`, d: shown.map(({ at, ms }, i) => `${i ? 'L' : 'M'}${x(at).toFixed(1)} ${y(ms).toFixed(1)}`).join('') }))
-    $('.figure', panel).textContent = shown.length ? ms(Math.max(...shown.map((read) => read.ms))) : '–'
-    if (pointer?.shop === shop && shown.length) {
-      const near = shown.reduce((a, b) => Math.abs(x(b.at) - pointer.x) < Math.abs(x(a.at) - pointer.x) ? b : a)
-      chart.append(svg('line', { class: 'cross', x1: x(near.at), x2: x(near.at), y1: 10, y2: height - bottom }), svg('circle', { cx: x(near.at), cy: y(near.ms), r: 4, style: `fill: var(--${shop}); stroke: var(--paper); stroke-width: 2` }))
-      $('#tip').textContent = `This read took ${ms(near.ms)}`
-    }
+    pen.fillStyle = '#f9f6f3'
+    for (const { done } of answers) pen.fillRect(Math.round(x(done)), 12, width < 600 ? .6 : 1, height - 24)
+    const shown = answers.filter(({ done }) => done > at - WINDOW)
+    $('output', el).textContent = shown.length ? time(Math.max(...shown.map(({ ms }) => ms))) : '–'
   }
   requestAnimationFrame(draw)
 }
-for (const [shop, panel] of Object.entries(panels)) {
-  const chart = $('.chart', panel)
-  chart.onpointermove = (event) => {
-    pointer = { shop, x: event.clientX - chart.getBoundingClientRect().left }
-    Object.assign($('#tip').style, { left: `${event.clientX + 12}px`, top: `${event.clientY - 34}px` }); $('#tip').hidden = false
-  }
-  chart.onpointerleave = () => { pointer = undefined; $('#tip').hidden = true }
-}
-
 new EventSource('/events').onmessage = ({ data }) => {
   const event = JSON.parse(data)
   if (event.kind === 'read') {
-    const list = reads[event.shop]
-    // Reads that waited finish together, so put each back where it started.
-    list.push({ at: event.at, ms: event.ms }); list.sort((a, b) => a.at - b.at)
-    while (list[0].at < latest() - WINDOW - 1000) list.shift()
+    const done = event.at + event.ms
+    if (clock === undefined || done > now()) { seen = done; clock = performance.now() }
+    const { answers } = lanes[event.shop]
+    answers.push({ done, ms: event.ms })
+    while (answers[0].done < now() - WINDOW - 500) answers.shift()
   } else if (event.kind === 'paying') {
-    if (event.on) busy[event.shop].push({ from: latest() }); else busy[event.shop].at(-1).to = latest()
-    busy[event.shop] = busy[event.shop].slice(-4)
+    const { busy } = lanes[event.shop]
+    if (event.on) busy.push({ from: now() }); else busy.at(-1).to = now()
+    if (busy.length > 4) busy.shift()
   } else {
-    $('#pid').textContent = event.bun?.pid ?? 'not running'
-    $('#bun').textContent = event.bun ? `${event.bun.megabytes} MB` : '0 MB'
     $('#server').textContent = `${event.server} MB`
+    $('#bun').textContent = event.bun ? `${event.bun.megabytes} MB` : 'not running'
   }
 }
-button('#all', runAll)
-button('#both', () => Promise.all([post('/pay/good'), post('/pay/wrong')]))
-button('#kill', async () => {
-  const { pid, next, ms: took } = await post('/kill')
-  $('#killed').textContent = `Bun ${pid} was killed. The next call started Bun ${next} and answered in ${ms(took)}.`
+
+// The same prompt as the README's, for the package on screen.
+$('#agent').onclick = async ({ currentTarget: button }) => {
+  await navigator.clipboard.writeText((await (await fetch('/prompt')).text()).replace('`stripe`', `\`${latest.name}\``))
+  button.textContent = `Copied for ${latest.name}`
+  setTimeout(() => { button.textContent = 'Copy for your agent' }, 2000)
+}
+
+const during = (button, work) => { button.onclick = async () => { button.disabled = true; try { await work() } finally { button.disabled = false } } }
+const runAll = async () => { for (const row of [...rows.slice(1), rows[0]]) { await run(row); await new Promise((done) => setTimeout(done, 120)) } }
+during($('#all'), runAll)
+during($('#slow'), () => Promise.all([post('/slow/good'), post('/slow/wrong')]))
+during($('#kill'), async () => {
+  const { pid, next, ms } = await post('/kill')
+  $('#killed').textContent = `Process ${pid} is gone. The next call started ${next} and was answered in ${time(ms)}.`
 })
 draw()
 await runAll()
 </script>
+</body>
 </html>

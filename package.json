@@ -1,11 +1,14 @@
 {
   "name": "blood-bun",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Call npm packages from Blood as typed functions, through Bun",
   "type": "module",
+  "license": "MIT",
+  "homepage": "https://github.com/get-vampiric/blood-bun#readme",
   "repository": "github:get-vampiric/blood-bun",
+  "keywords": ["blood", "bun", "npm", "bridge", "interop", "vampiric", "ai-agents"],
   "bin": { "blood-bun": "js/cli.mjs" },
-  "files": ["*.blood", "js/"],
+  "files": ["*.blood", "js/", "skills/"],
   "dependencies": {
     "@types/node": "26.6.12",
     "typescript": "6.0.3"

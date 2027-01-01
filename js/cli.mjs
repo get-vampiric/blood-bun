@@ -10,12 +10,21 @@ const { version } = JSON.parse(readFileSync(join(home, 'package.json'), 'utf8'))
 const source = process.env.BLOOD_BUN_SOURCE ?? 'https://github.com/get-vampiric/blood-bun.git'
 const CAPS = ['Clock', 'Fs', 'Net', 'Process']
 
-const usage = `Usage, from a Blood project:
+const usage = `blood-bun ${version}
+Call npm packages from Blood as typed functions.
+
+Usage, from a Blood project:
   blood-bun add [package...] [--app folder]   set up npm/ and install packages
-  blood-bun generate [--check]                write the Blood functions for npm/index.ts`
+  blood-bun generate [--check]                write the Blood functions for npm/index.ts
+  blood-bun guide                             explain everything, for an agent or a person
+
+Add --json to add or generate for a result that programs can read.
+
+Start with:
+  blood-bun add marked`
 
 const index = `// Ordinary TypeScript. Blood calls each exported function as npm.<name in snake case>.
-// Run \`blood-bun generate\` after a change.
+// Run \`blood-bun generate\` after a change. \`blood-bun guide\` lists the types you can use.
 
 /** Turns a title into a URL slug. */
 export function slug(title: string): string {
@@ -26,6 +35,7 @@ export function slug(title: string): string {
 const read = (path) => readFileSync(path, 'utf8')
 const done = []
 const todo = []
+let functions = []
 
 // Comments may mention anything, so look at the code alone.
 const code = (path) => (existsSync(path) ? read(path).replace(/^\s*\/\/.*$/gm, '') : '')
@@ -40,6 +50,11 @@ function write(root, path, text) {
 }
 
 function findRoot() {
+  // A project that has npm/ already keeps using it, even inside a larger workspace.
+  for (let dir = process.cwd(); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'npm/index.ts')) && existsSync(join(dir, 'npm/package.json'))) return dir
+    if (dir === dirname(dir)) break
+  }
   for (const name of ['workspace.blood', 'package.blood']) {
     for (let dir = process.cwd(); ; dir = dirname(dir)) {
       if (existsSync(join(dir, name))) return dir
@@ -129,6 +144,7 @@ function writeFunctions(root, app, check) {
   process.chdir(root)
   let text
   try { text = generate('npm', { vampiric: usesVampiric(root, app) }) } finally { process.chdir(from) }
+  functions = [...text.matchAll(/^pub fn (.*) \{$/gm)].map(([, signature]) => `npm.${signature}`)
   const out = join(app, 'npm.blood')
   if (!check) return write(root, out, text)
   if (!existsSync(join(root, out)) || read(join(root, out)) !== text) throw new Problem(`${out} is out of date. Run blood-bun generate.`)
@@ -159,7 +175,10 @@ function add(root, app, packages) {
   writeFunctions(root, app, false)
 }
 
-function main([command, ...rest]) {
+function main([command, ...rest], json) {
+  if (command === 'help' || command === '--help' || command === '-h') return console.log(usage)
+  if (command === '--version' || command === '-v') return console.log(version)
+  if (command === 'guide') return console.log(read(join(home, 'skills/blood-bun/SKILL.md')).replace(/^---\n[^]*?\n---\n\n/, '').trimEnd())
   const packages = []
   let asked, check = false
   while (rest.length) {
@@ -174,14 +193,27 @@ function main([command, ...rest]) {
   const app = findApp(root, asked)
   if (command === 'add') add(root, app, packages)
   else writeFunctions(root, app, check)
-  console.log(done.length ? done.join('\n') : 'Nothing to change.')
-  if (todo.length) console.log(`\nLeft for you:\n- ${todo.join('\n- ')}`)
+  if (json) {
+    const changes = done.map((line) => { const [, action, name] = /^(\w+) (.*)$/.exec(line); return { action, name } })
+    return console.log(JSON.stringify({ ok: true, changes, todo, functions }, null, 2))
+  }
+  const paint = (code, text) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text)
+  for (const line of done) {
+    const [, verb, rest] = /^(\w+) (.*)$/.exec(line)
+    console.log(`${paint(verb === 'changed' ? 33 : 32, verb)} ${rest}`)
+  }
+  if (!done.length) console.log('Nothing to change.')
+  if (todo.length) console.log(`\n${paint(1, 'Left for you:')}\n- ${todo.join('\n- ')}`)
+  else if (command === 'add' && done.includes('created npm/index.ts')) console.log(`\nNext: write a function in ${paint(1, 'npm/index.ts')}, then run ${paint(1, 'blood-bun generate')}.`)
 }
 
+const words = process.argv.slice(2)
+const json = words.includes('--json')
 try {
-  main(process.argv.slice(2))
+  main(words.filter((word) => word !== '--json'), json)
 } catch (error) {
   if (!(error instanceof Problem)) throw error
-  console.error(error.message)
+  if (json) console.log(JSON.stringify({ ok: false, error: error.message }, null, 2))
+  else console.error(error.message)
   process.exit(1)
 }

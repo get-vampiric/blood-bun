@@ -1,0 +1,5 @@
+Package {
+    name: "card"
+    entry: "card.main"
+    deps: [Dep { name: "bun", caps: [.Clock, .Fs, .Net, .Process] }]
+}

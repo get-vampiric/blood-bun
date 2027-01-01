@@ -16,39 +16,35 @@ process.env.STRIPE_API = stripe.url
 process.env.STRIPE_KEY = 'sk_test_bridge'
 // The same functions, called by Bun alone, show what Blood and vampiric add.
 const npm = await import('../npm/index.ts')
-const poster = readFileSync('poster.png').length
 
 const payment = { id: 'pi_1', amount: 1250, status: 'succeeded' }
-const words = '# Moth Night\n\nBring a **lamp**. Leave at *dawn*.\n\n- Doors at 9\n- Cocoa until 11\n\n<script>alert("stolen")</script>'
-const event = { name: 'Moth Night' }
+const words = '# Opening Night\n\nDoors open at **nine**. The last train leaves at *one*.\n\n- Coats on the left\n- Stage on the right\n\n<script>alert("stolen")</script>'
+const event = { name: 'Opening Night' }
 
 /** One entry for each package: the operation that uses it, and the same work without Blood. */
 export const libraries = [
-  { name: 'stripe', task: 'Charge a card', op: 'pay', calls: 'charge', show: 'payment',
+  { name: 'stripe', op: 'pay', calls: 'charge',
     args: () => ({ amount: 1250, card: 'pm_card_visa', request_id: crypto.randomUUID() }),
-    alone: () => npm.charge(1250, 'pm_card_visa', crypto.randomUUID()),
-    note: 'Stripe’s real package, talking to a stand-in for Stripe’s server on this computer.' },
-  { name: 'sharp', task: 'Shrink a picture', op: 'poster', calls: 'thumbnail', show: 'image', args: () => ({ width: 240 }),
-    alone: () => npm.thumbnail('poster.png', 240), note: `A native C++ package. The original is ${(poster / 1e6).toFixed(1)} MB.` },
-  { name: 'qrcode', task: 'Draw a ticket code', op: 'ticket', calls: 'ticketCode', show: 'svg', args: () => event,
-    alone: () => npm.ticketCode('Moth Night / ada') },
-  { name: 'pdf-lib', task: 'Write a receipt', op: 'receipt', calls: 'receipt', show: 'pdf', args: () => event,
-    alone: () => npm.receipt('Moth Night', payment) },
-  { name: 'exceljs', task: 'Write a sales sheet', op: 'sheet', calls: 'salesSheet', show: 'xlsx', args: () => ({}),
+    alone: () => npm.charge(1250, 'pm_card_visa', crypto.randomUUID()) },
+  { name: 'sharp', op: 'poster', calls: 'thumbnail', args: () => ({ width: 480 }),
+    alone: () => npm.thumbnail('poster.png', 480) },
+  { name: 'qrcode', op: 'ticket', calls: 'ticketCode', args: () => event,
+    alone: () => npm.ticketCode('Opening Night / ada') },
+  { name: 'pdf-lib', op: 'receipt', calls: 'receipt', args: () => event,
+    alone: () => npm.receipt('Opening Night', payment) },
+  { name: 'exceljs', op: 'sheet', calls: 'salesSheet', args: () => ({}),
     alone: () => npm.salesSheet(Array.from({ length: stripe.paid }, () => payment)) },
-  { name: 'marked', with: 'sanitize-html', task: 'Show Markdown safely', op: 'describe', calls: 'description', show: 'html',
-    args: () => ({ markdown: words }), alone: () => npm.description(words), note: 'The text tries to run a script. It is gone from the result.' },
-  { name: 'zod', task: 'Check a form', op: 'check', calls: 'checkBuyer', show: 'list', args: () => ({ email: 'ada@', seats: 12 }),
+  { name: 'marked', with: 'sanitize-html', op: 'describe', calls: 'description',
+    args: () => ({ markdown: words }), alone: () => npm.description(words) },
+  { name: 'zod', op: 'check', calls: 'checkBuyer', args: () => ({ email: 'ada@', seats: 12 }),
     alone: () => npm.checkBuyer({ email: 'ada@', seats: 12 }) },
-  { name: 'nodemailer', task: 'Write an email', op: 'email', calls: 'ticketEmail', show: 'text', args: () => event,
-    alone: async () => npm.ticketEmail('ada@example.com', 'Moth Night', await npm.ticketCode('Moth Night / ada')),
-    note: 'Uses qrcode as well. Nothing is sent.' },
+  { name: 'nodemailer', op: 'email', calls: 'ticketEmail', args: () => ({ ...event, to: 'ada@example.com' }),
+    alone: async () => npm.ticketEmail('ada@example.com', 'Opening Night', await npm.ticketCode('Opening Night / ada')) },
 ]
 for (const library of libraries) {
   library.version = dependencies[library.name]
   library.typescript = source.match(new RegExp(`^export (?:async )?function ${library.calls}\\([\\s\\S]*?\\n}`, 'm'))[0]
-  const called = library.calls.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-  library.blood = blood.split('\n').find((line) => line.includes(`npm.${called}(`)).trim()
+  library.blood = blood.match(new RegExp(`^fn ${library.op}\\([\\s\\S]*?\\n}`, 'm'))[0]
 }
 
 const processes = () => readdirSync('/proc').filter((name) => /^\d+$/.test(name)).flatMap((pid) => {

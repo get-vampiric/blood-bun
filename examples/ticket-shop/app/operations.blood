@@ -36,6 +36,10 @@ struct Event { name: live.Text<Short> }
 
 @derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
+struct Letter { to: live.Text<Short>, name: live.Text<Short> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
 struct Words { markdown: live.Text<Long> }
 
 @derive(std.Json, std.JsonSchema)
@@ -71,9 +75,12 @@ priv fn file(contents: bun.Bytes) -> File fails { live.Fault } {
     File { bytes: data.len(), base64: std.enc.base64_str(data, .Standard) }
 }
 
-fn pay(mut shop: Shop, actor: live.Actor, input: Order) -> Paid needs { bun.Packages } fails { live.Fault } {
+fn pay(mut shop: Shop, actor: live.Actor, input: Order) -> Paid
+    needs { bun.Packages } fails { live.Fault } {
     let key = "${actor.id}-${input.request_id.value}"
-    let payment = npm.charge(input.amount.to_i64(), input.card.value, key) catch { e => fail refused(e) }
+    let payment = npm.charge(input.amount.to_i64(), input.card.value, key) catch {
+        e => fail refused(e)
+    }
     shop.payments.push(payment.clone())
     Paid { request_id: input.request_id.clone(), payment }
 }
@@ -85,54 +92,81 @@ fn sales(shop: Shop, _actor: live.Actor, _input: Empty) -> Sales {
     Sales { count: shop.payments.len().to_u32(), pence }
 }
 
-fn poster(_shop: Shop, _actor: live.Actor, input: Size) -> File needs { bun.Packages } fails { live.Fault } {
-    file(npm.thumbnail("poster.png", input.width.to_i64()) catch { e => fail refused(e) })?
+fn poster(_shop: Shop, _actor: live.Actor, input: Size) -> File
+    needs { bun.Packages } fails { live.Fault } {
+    let image = npm.thumbnail("poster.png", input.width.to_i64()) catch {
+        e => fail refused(e)
+    }
+    file(image)?
 }
 
-fn ticket(_shop: Shop, actor: live.Actor, input: Event) -> Text needs { bun.Packages } fails { live.Fault } {
-    Text { text: npm.ticket_code("${input.name.value} / ${actor.id}") catch { e => fail refused(e) } }
+fn ticket(_shop: Shop, actor: live.Actor, input: Event) -> Text
+    needs { bun.Packages } fails { live.Fault } {
+    let text = npm.ticket_code("${input.name.value} / ${actor.id}") catch {
+        e => fail refused(e)
+    }
+    Text { text }
 }
 
-fn receipt(shop: Shop, _actor: live.Actor, input: Event) -> File needs { bun.Packages } fails { live.Fault } {
-    let last = shop.payments.get_cloned(shop.payments.len() - 1) ?? fail live.Fault { code: "nothing_sold" }
-    file(npm.receipt(input.name.value, last) catch { e => fail refused(e) })?
+fn receipt(shop: Shop, _actor: live.Actor, input: Event) -> File
+    needs { bun.Packages } fails { live.Fault } {
+    let last = shop.payments.get_cloned(shop.payments.len() - 1)
+        ?? fail live.Fault { code: "nothing_sold" }
+    let pdf = npm.receipt(input.name.value, last) catch { e => fail refused(e) }
+    file(pdf)?
 }
 
-fn sheet(shop: Shop, _actor: live.Actor, _input: Empty) -> File needs { bun.Packages } fails { live.Fault } {
-    file(npm.sales_sheet(shop.payments) catch { e => fail refused(e) })?
+fn sheet(shop: Shop, _actor: live.Actor, _input: Empty) -> File
+    needs { bun.Packages } fails { live.Fault } {
+    let book = npm.sales_sheet(shop.payments) catch { e => fail refused(e) }
+    file(book)?
 }
 
-fn describe(_shop: Shop, _actor: live.Actor, input: Words) -> Text needs { bun.Packages } fails { live.Fault } {
-    Text { text: npm.description(input.markdown.value) catch { e => fail refused(e) } }
+fn describe(_shop: Shop, _actor: live.Actor, input: Words) -> Text
+    needs { bun.Packages } fails { live.Fault } {
+    let text = npm.description(input.markdown.value) catch {
+        e => fail refused(e)
+    }
+    Text { text }
 }
 
-fn check(_shop: Shop, _actor: live.Actor, input: Buyer) -> Problems needs { bun.Packages } fails { live.Fault } {
-    let buyer = npm.CheckBuyerBuyer { email: input.email.value.clone(), seats: input.seats.to_i64() }
-    Problems { problems: npm.check_buyer(buyer) catch { e => fail refused(e) } }
+fn check(_shop: Shop, _actor: live.Actor, input: Buyer) -> Problems
+    needs { bun.Packages } fails { live.Fault } {
+    let buyer = npm.CheckBuyerBuyer {
+        email: input.email.value.clone(), seats: input.seats.to_i64()
+    }
+    let problems = npm.check_buyer(buyer) catch { e => fail refused(e) }
+    Problems { problems }
 }
 
 /// Two packages, one after the other.
-fn email(_shop: Shop, actor: live.Actor, input: Event) -> Text needs { bun.Packages } fails { live.Fault } {
-    let code = npm.ticket_code("${input.name.value} / ${actor.id}") catch { e => fail refused(e) }
-    Text { text: npm.ticket_email("${actor.id}@example.com", input.name.value, code) catch { e => fail refused(e) } }
+fn email(_shop: Shop, actor: live.Actor, input: Letter) -> Text
+    needs { bun.Packages } fails { live.Fault } {
+    let code = npm.ticket_code("${input.name.value} / ${actor.id}") catch {
+        e => fail refused(e)
+    }
+    let text = npm.ticket_email(input.to.value, input.name.value, code) catch {
+        e => fail refused(e)
+    }
+    Text { text }
 }
 
 layer Tickets: live.Application needs { bun.Packages } {
     fn resolve(call: live.Invocation) -> live.Resolution fails { live.Fault } {
         let reg = live.registry(call, Shop {})?
-        let named = "{\"name\":\"Moth Night\"}"
+        let named = "{\"name\":\"Opening Night\"}"
         reg.command(live.Spec {
             name: "pay", grant: "use", description: "Charge a card in pence. Reuse a request ID only to retry.",
             example: "{\"amount\":1250,\"card\":\"pm_card_visa\",\"request_id\":\"p1\"}", errors: ["card_declined", "uncertain", "unavailable"]
         }, pay)?
         let _ = reg.query(live.Spec { name: "sales", grant: "use", description: "Read how much was sold." }, sales)?
-        let _ = reg.query(live.Spec { name: "poster", grant: "use", description: "Shrink the poster.", example: "{\"width\":240}" }, poster)?
+        let _ = reg.query(live.Spec { name: "poster", grant: "use", description: "Shrink the poster.", example: "{\"width\":480}" }, poster)?
         let _ = reg.query(live.Spec { name: "ticket", grant: "use", description: "Draw a ticket code.", example: named.clone() }, ticket)?
-        let _ = reg.query(live.Spec { name: "receipt", grant: "use", description: "Write a PDF for the last payment.", example: named.clone() }, receipt)?
+        let _ = reg.query(live.Spec { name: "receipt", grant: "use", description: "Write a PDF for the last payment.", example: named }, receipt)?
         let _ = reg.query(live.Spec { name: "sheet", grant: "use", description: "Write a spreadsheet of every payment." }, sheet)?
         let _ = reg.query(live.Spec { name: "describe", grant: "use", description: "Turn Markdown into safe HTML.", example: "{\"markdown\":\"**hi**\"}" }, describe)?
         let _ = reg.query(live.Spec { name: "check", grant: "use", description: "Check a buyer.", example: "{\"email\":\"a@example.com\",\"seats\":2}" }, check)?
-        let _ = reg.query(live.Spec { name: "email", grant: "use", description: "Write the email for a ticket.", example: named }, email)?
+        let _ = reg.query(live.Spec { name: "email", grant: "use", description: "Write the email for a ticket.", example: "{\"to\":\"a@example.com\",\"name\":\"Opening Night\"}" }, email)?
         reg.finish()?
     }
 }

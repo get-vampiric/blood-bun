@@ -22,7 +22,9 @@ export interface Payment { id: string, amount: Int, status: string }
  * @timeout 10s */
 export async function charge(amount: Int, card: string, key: string): Promise<Payment> {
   return stripe.paymentIntents.create(
-    { amount, currency: 'gbp', payment_method: card, confirm: true }, { idempotencyKey: key })
+    { amount, currency: 'gbp', payment_method: card, confirm: true },
+    { idempotencyKey: key },
+  )
 }
 
 /** Shrinks a picture and returns it as WebP. Bun runs on the same computer, so a path is enough. */
@@ -39,11 +41,12 @@ export async function ticketCode(text: string): Promise<string> {
 export async function receipt(event: string, payment: Payment): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
   doc.setTitle(`Receipt ${payment.id}`)
+  const font = await doc.embedFont(StandardFonts.Helvetica)
   const page = doc.addPage([320, 200])
-  const [bold, plain] = [await doc.embedFont(StandardFonts.HelveticaBold), await doc.embedFont(StandardFonts.Helvetica)]
-  page.drawText(event, { x: 24, y: 150, size: 20, font: bold })
-  page.drawText(`Paid £${(payment.amount / 100).toFixed(2)}`, { x: 24, y: 118, size: 14, font: plain })
-  page.drawText(payment.id, { x: 24, y: 96, size: 10, font: plain, color: rgb(0.4, 0.4, 0.4) })
+  page.setFont(font)
+  page.drawText(event, { x: 24, y: 150, size: 20 })
+  page.drawText(`Paid £${(payment.amount / 100).toFixed(2)}`, { x: 24, y: 118, size: 14 })
+  page.drawText(payment.id, { x: 24, y: 96, size: 10, color: rgb(0.4, 0.4, 0.4) })
   return doc.save()
 }
 
@@ -51,9 +54,9 @@ export async function receipt(event: string, payment: Payment): Promise<Uint8Arr
 export async function salesSheet(payments: Payment[]): Promise<Uint8Array> {
   const book = new ExcelJS.Workbook()
   const sheet = book.addWorksheet('Sales')
-  sheet.columns = [{ header: 'Payment', key: 'id', width: 18 }, { header: 'Pounds', key: 'pounds', width: 12 }]
-  for (const { id, amount } of payments) sheet.addRow({ id, pounds: amount / 100 })
-  sheet.addRow({ id: 'Total', pounds: { formula: `SUM(B2:B${payments.length + 1})` } })
+  sheet.addRow(['Payment', 'Pounds'])
+  for (const { id, amount } of payments) sheet.addRow([id, amount / 100])
+  sheet.addRow(['Total', { formula: `SUM(B2:B${payments.length + 1})` }])
   return new Uint8Array(await book.xlsx.writeBuffer())
 }
 
@@ -66,7 +69,8 @@ const Buyer = z.object({ email: z.email(), seats: z.int().min(1).max(8) })
 
 /** Returns one message for each problem, or an empty list. */
 export function checkBuyer(buyer: { email: string, seats: Int }): string[] {
-  return Buyer.safeParse(buyer).error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`) ?? []
+  const { error } = Buyer.safeParse(buyer)
+  return error?.issues.map(({ path, message }) => `${path.join('.')}: ${message}`) ?? []
 }
 
 const mail = nodemailer.createTransport({ streamTransport: true, buffer: true })
@@ -74,8 +78,11 @@ const mail = nodemailer.createTransport({ streamTransport: true, buffer: true })
 /** Builds the email that a mail server would send, ticket attached. */
 export async function ticketEmail(to: string, event: string, code: string): Promise<string> {
   const sent = await mail.sendMail({
-    from: 'tickets@example.com', to, subject: `Your ticket for ${event}`, text: 'Show the attached code at the door.',
-    attachments: [{ filename: 'ticket.svg', content: code, contentType: 'image/svg+xml' }],
+    from: 'tickets@example.com',
+    to,
+    subject: `Your ticket for ${event}`,
+    text: 'Show the attached code at the door.',
+    attachments: [{ filename: 'ticket.svg', content: code }],
   })
   return String(sent.message)
 }

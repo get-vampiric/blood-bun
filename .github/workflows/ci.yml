@@ -15,4 +15,4 @@ jobs:
           persist-credentials: false
       - run: docker build -t blood-bun .
       - run: docker run --rm --init --network none blood-bun
-      - run: docker build --target notes .
+      - run: docker build --target examples .

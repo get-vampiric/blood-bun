@@ -1,17 +1,17 @@
 /// A command-line program without vampiric. It turns Markdown into a web page with two npm packages.
-/// Usage: notes FILE.md > page.html
-namespace notes
+/// Usage: markdown FILE.md > page.html
+namespace markdown
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bun.Direct, bun.Live } {
         let args = std.os.args()
         if args.len() != 1 {
-            std.sys.Stdio.eprintln("Usage: notes FILE.md")
+            std.sys.Stdio.eprintln("Usage: markdown FILE.md")
             return 2
         }
         let problem = try {
             let text = std.sys.Fs.read_text(args[0])?
-            std.sys.Stdio.write_out(npm.page(text)?)?
+            std.sys.Stdio.write_out(npm.article(text)?)?
             return 0
         } catch {
             bun.Error.Unavailable(reason) => reason

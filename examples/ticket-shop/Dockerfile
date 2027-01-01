@@ -1,6 +1,6 @@
-# Builds the ticket shop and the lab page that tests it. Run from the repository root.
+# Builds the ticket shop and its page. Run from the repository root.
 #   docker build -t ticket-shop -f examples/ticket-shop/Dockerfile --build-context vampiric=<vampiric checkout> .
-#   docker run --rm --init -p 127.0.0.1:4300:4300 ticket-shop          the lab, at http://localhost:4300
+#   docker run --rm --init -p 127.0.0.1:4300:4300 ticket-shop          the shop, at http://localhost:4300
 #   docker run --rm --init --network none ticket-shop bun lab/check.mjs    the same checks without a page
 FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
 
@@ -39,6 +39,7 @@ WORKDIR /shop
 COPY --from=tool /shop/npm/ ./npm/
 COPY --from=build /usr/local/bin/tickets /usr/local/bin/tickets
 COPY test/stripe-api.mjs ./lab/
+COPY README.md ./
 COPY examples/ticket-shop/npm/*.ts ./npm/
 COPY examples/ticket-shop/app/operations.blood ./app/
 COPY examples/ticket-shop/poster.svg ./

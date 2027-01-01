@@ -37,7 +37,7 @@ pub layer Vampiric: bun.Journal needs { live.Outside } {
 export function generate(folder, { vampiric = false } = {}) {
   const entry = resolve(folder, 'index.ts')
   const program = ts.createProgram([entry], {
-    strict: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, esModuleInterop: true,
+    strict: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX,
     target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler,
     // The app's own Node types come first. The copy installed with this file serves an app that installs none.
     types: ['node'], typeRoots: [join(resolve(folder), 'node_modules/@types'), OWN_TYPES],

@@ -1,0 +1,5 @@
+Package {
+    name: "markdown"
+    entry: "markdown.main"
+    deps: [Dep { name: "bun", caps: [.Clock, .Fs, .Net, .Process] }]
+}
