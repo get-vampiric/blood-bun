@@ -16,12 +16,12 @@ Change `stripe` to the package you want, and paste this in your Blood project.
 ```text
 Use the npm package `stripe` from this Blood project, through blood-bun.
 
-1. Install it into ~/.bun/bin: bun add --global github:get-vampiric/blood-bun#v0.3.0
+1. Install it into ~/.bun/bin: bun add --global github:get-vampiric/blood-bun#v0.3.1
 2. Run `blood-bun guide` and follow it.
 3. Run the program and show me the real result.
 ```
 
-That is the whole setup. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux or macOS, Blood 0.0.30 and Bun 1.4 or later.
+That is the whole setup. `add` also leaves a short note in your project's `AGENTS.md` or `CLAUDE.md`, so every agent that opens it later knows how to use blood-bun. The guide comes with the installed version, every command takes `--json`, and nothing asks a question or opens a browser. It needs Linux or macOS, Blood 0.0.30 and Bun 1.4 or later.
 
 ## What your agent writes
 
@@ -55,7 +55,7 @@ Use it when a good package exists and Blood has none.
 **1.** Install the command, then add a package to your Blood project.
 
 ```sh
-bun add --global github:get-vampiric/blood-bun#v0.3.0
+bun add --global github:get-vampiric/blood-bun#v0.3.1
 blood-bun add marked
 ```
 
