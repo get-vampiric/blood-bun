@@ -13,7 +13,7 @@ You write a TypeScript function in `npm/index.ts`. `blood-bun generate` writes t
 
 Run these in the Blood project. Every command takes `--json`.
 
-1. `blood-bun add <package> --json` installs the package, adds the Blood dependency and edits `main`. If `todo` is not empty, make those edits yourself. `scripts_not_run` lists packages whose install script was skipped. Most work without it.
+1. `blood-bun add <package> --json` installs the package, adds the Blood dependency, edits `main` and leaves a note for later agents in `AGENTS.md` or `CLAUDE.md`. If `todo` is not empty, make those edits yourself. `scripts_not_run` lists packages whose install script was skipped. Most work without it.
 2. Replace the sample in `npm/index.ts` with the functions you need. Give every parameter and result a type. Return only the fields Blood uses.
 3. `blood-bun generate --json` returns `functions`, the exact Blood signatures. On an error it names the file, the line and the fix.
 4. Call them as `npm.<name>` from Blood. Names become snake case, so `salesSheet` is `npm.sales_sheet`.

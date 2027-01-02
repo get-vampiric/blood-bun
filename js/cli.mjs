@@ -157,6 +157,30 @@ function addLayers(root, app, vampiric) {
   write(root, join(app, name), text.slice(0, match.index) + next + text.slice(match.index + match[0].length))
 }
 
+/** Tells every agent that opens the project later. The note goes in the files the project already has. */
+function tellAgents(root, app) {
+  const note = `<!-- blood-bun -->
+## npm packages
+
+This project calls npm packages from Blood through blood-bun. Before you add a package or change \`npm/index.ts\`, run \`blood-bun guide\` and follow it. Never edit \`${join(app, 'npm.blood')}\`, because \`blood-bun generate\` writes it.
+
+If the command is missing, run \`bun add --global github:get-vampiric/blood-bun#v${version}\`.
+<!-- /blood-bun -->`
+  const has = (name) => existsSync(join(root, name))
+  const files = ['AGENTS.md', 'CLAUDE.md'].filter(has)
+  if (!files.length) {
+    write(root, 'AGENTS.md', `${note}\n`)
+    return write(root, 'CLAUDE.md', '@AGENTS.md\n')
+  }
+  for (const name of files) {
+    const text = read(join(root, name))
+    // A CLAUDE.md that points to AGENTS.md already has the note.
+    if (name === 'CLAUDE.md' && files.length === 2 && text.includes('AGENTS.md')) continue
+    const old = /<!-- blood-bun -->[^]*?<!-- \/blood-bun -->/
+    write(root, name, old.test(text) ? text.replace(old, () => note) : `${text.trimEnd()}${text.trim() ? '\n\n' : ''}${note}\n`)
+  }
+}
+
 function writeFunctions(root, app, check) {
   const folder = join(root, 'npm')
   if (!existsSync(join(folder, 'index.ts'))) throw new Problem('There is no npm/index.ts yet. Run blood-bun add first.')
@@ -214,7 +238,10 @@ function add(root, app, packages) {
   if (!/^(\/?npm\/)?node_modules\/?$/m.test(ignore)) {
     write(root, '.gitignore', `${ignore}${ignore && !ignore.endsWith('\n') ? '\n' : ''}npm/node_modules/\n`)
   }
+  // Only on the first add and on a move to another version, so a note that someone removed stays removed.
+  const moving = imported(root, app) !== version
   addDependency(root, app)
+  if (moving) tellAgents(root, app)
   addLayers(root, app, usesVampiric(root, app))
   writeFunctions(root, app, false)
 }

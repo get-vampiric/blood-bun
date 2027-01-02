@@ -139,6 +139,42 @@ test('a project on another version is told, and add moves it', () => {
   assert.equal(tool(root, 'generate').code, 0)
 })
 
+test('agents that open the project later are told about blood-bun', () => {
+  const files = { 'package.blood': manifest, 'main.blood': main }
+  const text = (root, name) => readFileSync(join(root, name), 'utf8')
+  const notes = (root, name) => text(root, name).split('<!-- blood-bun -->').length - 1
+
+  const bare = project(files)
+  assert.equal(tool(bare, 'add').code, 0)
+  assert.match(text(bare, 'AGENTS.md'), /run `blood-bun guide`/)
+  assert.ok(text(bare, 'AGENTS.md').includes(`blood-bun#v${version}\``))
+  assert.equal(text(bare, 'CLAUDE.md'), '@AGENTS.md\n')
+  // Moving from another version replaces the note and keeps what is around it.
+  const edited = `# Mine\n\n${text(bare, 'AGENTS.md').replace(`#v${version}`, '#v0.0.1')}\nMore.\n`
+  writeFileSync(join(bare, 'AGENTS.md'), edited)
+  const path = join(bare, 'package.blood')
+  writeFileSync(path, readFileSync(path, 'utf8').replace(`v${version}`, 'v0.0.1'))
+  assert.equal(tool(bare, 'add').code, 0)
+  assert.equal(text(bare, 'AGENTS.md'), edited.replace('#v0.0.1', `#v${version}`))
+  // A note that someone removed stays removed.
+  writeFileSync(join(bare, 'AGENTS.md'), '# Mine\n')
+  assert.equal(tool(bare, 'add').out, 'Nothing to change.\n')
+
+  const linked = project({ ...files, 'AGENTS.md': '# Rules', 'CLAUDE.md': 'Read AGENTS.md first.\n' })
+  assert.equal(tool(linked, 'add').code, 0)
+  assert.match(text(linked, 'AGENTS.md'), /^# Rules\n\n<!-- blood-bun -->/)
+  assert.equal(text(linked, 'CLAUDE.md'), 'Read AGENTS.md first.\n')
+
+  const separate = project({ ...files, 'AGENTS.md': '# Rules\n', 'CLAUDE.md': '# Other rules\n' })
+  assert.equal(tool(separate, 'add').code, 0)
+  assert.deepEqual([notes(separate, 'AGENTS.md'), notes(separate, 'CLAUDE.md')], [1, 1])
+
+  const claude = project({ ...files, 'CLAUDE.md': '# Rules\n' })
+  assert.equal(tool(claude, 'add').code, 0)
+  assert.equal(notes(claude, 'CLAUDE.md'), 1)
+  assert.equal(existsSync(join(claude, 'AGENTS.md')), false)
+})
+
 test('a broken npm/package.json is reported as JSON too', () => {
   const root = project({ 'package.blood': manifest, 'main.blood': main, 'npm/package.json': '{ nope', 'npm/index.ts': 'export {}' })
   const result = tool(root, 'generate', '--json')

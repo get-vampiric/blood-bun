@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- `add` leaves a short note in the project's `AGENTS.md` or `CLAUDE.md`, so every agent that opens the project later knows to run `blood-bun guide`. It creates both files if the project has neither.
+
 ## 0.3.0
 
 To move a project, install this version and run `blood-bun add`.
